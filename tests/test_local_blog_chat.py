@@ -323,6 +323,36 @@ class GeminiServiceTests(unittest.TestCase):
         self.assertEqual(urlopen.call_count, 3)
 
     @patch("infrastructure.adapters.llm.gemini_service.urlopen")
+    def test_http_error_diagnostics_are_bounded_and_do_not_leak_response(self, urlopen):
+        class UnreadableBody(BytesIO):
+            def read(self, size=-1):
+                raise OSError("secret-key private prompt")
+
+        service = GeminiService("secret-key", "test-model")
+        cases = (
+            (BytesIO(b'{"error":{"code":503,"status":"UNAVAILABLE","message":"secret-key private prompt"}}'),
+             "Yanıtta bildirilen durum: UNAVAILABLE"),
+            (BytesIO(b'{"error":{"code":429,"status":"UNAVAILABLE"}}'), "HTTP koduyla eşleşmiyor"),
+            (BytesIO(b'{"error":{"code":503,"status":"secret-key"}}'), "bilinen bir durum kodu bulunamadı"),
+            (BytesIO(b"secret-key private prompt"), "geçerli JSON değil"),
+            (BytesIO(b"x" * 16385), "incelenemeyecek kadar büyük"),
+            (BytesIO(), "yanıtı boş"),
+            (UnreadableBody(), "yanıtı okunamadı"),
+        )
+        for body, expected in cases:
+            with self.subTest(expected=expected):
+                urlopen.side_effect = HTTPError("https://example.test", 503, "error", {}, body)
+                with self.assertLogs("infrastructure.adapters.llm.gemini_service", level="WARNING") as logs:
+                    with self.assertRaises(RuntimeError) as error:
+                        service.chat([{"role": "user", "content": "private prompt"}])
+                self.assertIn(expected, str(error.exception))
+                self.assertIn(expected, logs.output[0])
+                for text in (str(error.exception), logs.output[0]):
+                    self.assertNotIn("secret-key", text)
+                    self.assertNotIn("private prompt", text)
+        self.assertEqual(urlopen.call_count, len(cases))
+
+    @patch("infrastructure.adapters.llm.gemini_service.urlopen")
     def test_timeout_and_connection_errors_are_distinguished(self, urlopen):
         service = GeminiService("test-key", "test-model")
         cases = (

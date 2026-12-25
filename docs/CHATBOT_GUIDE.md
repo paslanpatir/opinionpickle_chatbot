@@ -359,8 +359,13 @@ exact cause:
 | Connection error or timeout | The app could not connect or did not receive a response in time. Check connectivity and try again. |
 
 These logs contain the error category and explanation, not the API key,
-question, or raw provider error response. There is no automatic retry or
-provider fallback. See [Google's API error reference](https://ai.google.dev/gemini-api/docs/api-errors)
+question, or raw provider error response. For HTTP errors, the app checks up to
+16 KiB of the response and reports a recognized status such as `UNAVAILABLE`
+when the JSON error code matches the HTTP code. It reports empty, unreadable,
+oversized, malformed, or unrecognized responses without logging their contents.
+A matching error format or status does not establish whether Google or an
+intermediary produced the response. There is no automatic retry or provider
+fallback. See [Google's API error reference](https://ai.google.dev/gemini-api/docs/api-errors)
 for further details.
 
 | Symptom | What to check |

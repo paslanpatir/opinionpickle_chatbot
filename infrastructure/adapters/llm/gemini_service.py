@@ -25,6 +25,37 @@ HTTP_ERROR_MEANINGS = {
     504: "Gemini hizmetinden zamanında yanıt alınamadı.",
 }
 
+KNOWN_ERROR_STATUSES = {
+    "INVALID_ARGUMENT", "FAILED_PRECONDITION", "UNAUTHENTICATED",
+    "PERMISSION_DENIED", "NOT_FOUND", "RESOURCE_EXHAUSTED",
+    "INTERNAL", "UNAVAILABLE", "DEADLINE_EXCEEDED",
+}
+MAX_ERROR_BODY_BYTES = 16384
+
+
+def describe_error_response(exc: HTTPError) -> str:
+    try:
+        body = exc.read(MAX_ERROR_BODY_BYTES + 1)
+    except (OSError, ValueError):
+        return "Hata yanıtı okunamadı."
+    if not body:
+        return "Hata yanıtı boş."
+    if len(body) > MAX_ERROR_BODY_BYTES:
+        return "Hata yanıtı incelenemeyecek kadar büyük."
+    try:
+        data = json.loads(body)
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return "Hata yanıtı geçerli JSON değil."
+    if not isinstance(data, dict) or not isinstance(data.get("error"), dict):
+        return "Hata yanıtı beklenen biçimde değil."
+    error = data["error"]
+    if type(error.get("code")) is not int or error["code"] != exc.code:
+        return "Hata yanıtındaki kod HTTP koduyla eşleşmiyor veya eksik."
+    status = error.get("status")
+    if not isinstance(status, str) or status not in KNOWN_ERROR_STATUSES:
+        return "Hata yanıtında bilinen bir durum kodu bulunamadı."
+    return f"Yanıtta bildirilen durum: {status}."
+
 
 class GeminiService(LLMServicePort):
     def __init__(
@@ -71,7 +102,8 @@ class GeminiService(LLMServicePort):
                 data = json.load(response)
         except HTTPError as exc:
             meaning = HTTP_ERROR_MEANINGS.get(exc.code, "Gemini isteği beklenmeyen bir HTTP hatasıyla başarısız oldu.")
-            message = f"Gemini HTTP {exc.code}: {meaning}"
+            diagnostic = describe_error_response(exc)
+            message = f"Gemini HTTP {exc.code}: {meaning} {diagnostic}"
             logger.warning("%s", message)
             raise RuntimeError(message) from exc
         except TimeoutError as exc:
