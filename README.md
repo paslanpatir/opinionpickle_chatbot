@@ -22,6 +22,10 @@ live site's sitemap and published post pages each time it starts by default,
 rather than using the old scraped database. Its keyword matching is basic, so
 rephrase a question if it finds no match.
 
+Ask "how many posts do we have" or "how many posts are there" to count the
+loaded posts without an API request. This is a total for the selected source
+and configured sections, not a count of posts about a particular topic.
+
 To read the site running at `http://localhost:1313` instead, start that site
 first and add `--local-site`, for example:
 
@@ -34,6 +38,11 @@ excerpts, including drafts, are sent to the selected AI provider. Only use
 this option for content you are comfortable sharing; do not enter sensitive
 information. The local server must remain running. Without `--local-site`, the
 prototype continues to use the published site.
+
+Add `--preview-excerpts` to display the exact selected titles and excerpts and
+approve each API request before it is sent. Enter `y` or `yes` to send the
+question and excerpts; any other response cancels that request. This option
+works with either provider and either site.
 
 ### Groq
 

@@ -34,7 +34,11 @@ class GroqService(LLMServicePort):
         request = Request(
             "https://api.groq.com/openai/v1/chat/completions",
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"},
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+                "User-Agent": "OpinionPickleLocalChat/1.0",
+            },
             method="POST",
         )
         try:

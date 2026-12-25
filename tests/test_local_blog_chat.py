@@ -199,6 +199,88 @@ class LocalBlogChatTests(unittest.TestCase):
         self.assertIn(post.url, output.getvalue())
         service.return_value.chat.assert_called_once()
 
+    @patch("local_blog_chat.GroqService")
+    @patch("local_blog_chat.load_published_posts")
+    def test_total_post_count_is_answered_without_an_api_request(self, load_posts, service):
+        load_posts.return_value = [
+            local_blog_chat.PublishedPost("Deniz", "http://localhost:1313/sanrilar/deniz/", "Deniz mavidir."),
+            local_blog_chat.PublishedPost("Aşk", "http://localhost:1313/sanrilar/ask/", "Bir hikaye."),
+        ]
+        output = StringIO()
+        with (
+            patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}, clear=True),
+            patch("builtins.input", side_effect=["how many posts do we have", "How many posts are there?", "quit"]),
+            contextlib.redirect_stdout(output),
+        ):
+            result = local_blog_chat.main(["--enable-groq", "--confirm-free-tier", "--local-site"])
+        self.assertEqual(result, 0)
+        self.assertEqual(output.getvalue().count("There are 2 local posts loaded."), 2)
+        service.return_value.chat.assert_not_called()
+
+    @patch("local_blog_chat.GroqService")
+    @patch("local_blog_chat.load_published_posts")
+    def test_topic_count_question_is_not_mistaken_for_total_count(self, load_posts, service):
+        load_posts.return_value = [
+            local_blog_chat.PublishedPost("Aşk", "http://localhost:1313/sanrilar/ask/", "Bir hikaye."),
+        ]
+        service.return_value.chat.return_value = "An answer."
+        output = StringIO()
+        with (
+            patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}, clear=True),
+            patch("builtins.input", side_effect=["how many posts do we have about aşk", "quit"]),
+            contextlib.redirect_stdout(output),
+        ):
+            result = local_blog_chat.main(["--enable-groq", "--confirm-free-tier", "--local-site"])
+        self.assertEqual(result, 0)
+        self.assertNotIn("There is 1 local post loaded.", output.getvalue())
+        service.return_value.chat.assert_called_once()
+
+    @patch("local_blog_chat.GroqService")
+    @patch("local_blog_chat.load_published_posts")
+    def test_preview_approves_exact_excerpts_and_cancel_does_not_spend_request(self, load_posts, service):
+        text = "deniz " + "x" * 3994 + "beyond-limit"
+        load_posts.return_value = [
+            local_blog_chat.PublishedPost("Deniz", "http://localhost:1313/sanrilar/deniz/", text),
+        ]
+        service.return_value.chat.return_value = "An answer."
+        output = StringIO()
+        with (
+            patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}, clear=True),
+            patch("builtins.input", side_effect=["deniz", "no", "deniz", "yes", "quit"]),
+            contextlib.redirect_stdout(output),
+        ):
+            result = local_blog_chat.main([
+                "--enable-groq", "--confirm-free-tier", "--local-site", "--preview-excerpts",
+                "--max-requests", "1",
+            ])
+        self.assertEqual(result, 0)
+        excerpt = f"Title: Deniz\nText: {text[:4000]}"
+        self.assertEqual(output.getvalue().count(excerpt), 2)
+        self.assertIn("Not sent.", output.getvalue())
+        self.assertNotIn("beyond-limit", output.getvalue())
+        service.return_value.chat.assert_called_once()
+        self.assertIn(excerpt, service.return_value.chat.call_args.args[0][0]["content"])
+        self.assertNotIn("beyond-limit", service.return_value.chat.call_args.args[0][0]["content"])
+
+    @patch("local_blog_chat.GroqService")
+    @patch("local_blog_chat.load_published_posts")
+    def test_preview_eof_does_not_send_request(self, load_posts, service):
+        load_posts.return_value = [
+            local_blog_chat.PublishedPost("Deniz", "http://localhost:1313/sanrilar/deniz/", "Deniz mavidir."),
+        ]
+        output = StringIO()
+        with (
+            patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}, clear=True),
+            patch("builtins.input", side_effect=["deniz", EOFError]),
+            contextlib.redirect_stdout(output),
+        ):
+            result = local_blog_chat.main([
+                "--enable-groq", "--confirm-free-tier", "--local-site", "--preview-excerpts",
+            ])
+        self.assertEqual(result, 0)
+        self.assertIn("Not sent.", output.getvalue())
+        service.return_value.chat.assert_not_called()
+
 
 class GeminiServiceTests(unittest.TestCase):
     @patch("infrastructure.adapters.llm.gemini_service.urlopen")
@@ -231,6 +313,7 @@ class GroqServiceTests(unittest.TestCase):
         payload = json.loads(request.data)
         self.assertEqual(request.full_url, "https://api.groq.com/openai/v1/chat/completions")
         self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
+        self.assertEqual(request.get_header("User-agent"), "OpinionPickleLocalChat/1.0")
         self.assertEqual(payload["model"], "openai/gpt-oss-20b")
         self.assertEqual(payload["messages"], [{"role": "user", "content": "Merhaba"}])
         self.assertEqual(payload["max_completion_tokens"], 1024)

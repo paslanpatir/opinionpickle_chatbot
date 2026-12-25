@@ -222,6 +222,10 @@ def main(argv: list[str] | None = None) -> int:
         help="read localhost:1313 instead of the published site; excerpts may include drafts",
     )
     parser.add_argument(
+        "--preview-excerpts", action="store_true",
+        help="show selected excerpts and ask for approval before each API request",
+    )
+    parser.add_argument(
         "--max-requests", type=int, default=5,
         help="maximum API requests for this session (default: 5)",
     )
@@ -267,6 +271,14 @@ def main(argv: list[str] | None = None) -> int:
         if len(query) > 1000:
             print("Please keep questions under 1000 characters.")
             continue
+        if re.fullmatch(
+            r"how\s+many\s+(?:blog\s+)?posts\s+(?:do\s+we\s+have|are\s+there)\s*[?.!]*",
+            query,
+            flags=re.IGNORECASE,
+        ):
+            count = len(posts)
+            print(f"There {'is' if count == 1 else 'are'} {count} {source_label} post{'s' if count != 1 else ''} loaded.")
+            continue
         matches = find_posts(query, posts)
         if not matches:
             print(f"No matching {source_label} posts were found. Try different keywords.")
@@ -281,6 +293,16 @@ def main(argv: list[str] | None = None) -> int:
         if requests_sent >= args.max_requests:
             print(f"This session's {provider} request limit has been reached.")
             return 0
+        if args.preview_excerpts:
+            print(f"\nExcerpts selected for {provider}:\n{context}")
+            try:
+                approval = input(f"\nSend your question and these excerpts to {provider}? [y/N]: ").strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                print("\nNot sent. Goodbye.")
+                return 0
+            if approval not in {"y", "yes"}:
+                print("Not sent.")
+                continue
         requests_sent += 1
         try:
             answer = service.chat([{"role": "user", "content": prompt}])
