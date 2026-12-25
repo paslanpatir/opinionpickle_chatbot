@@ -1,4 +1,4 @@
-"""Local-only prototype for questions about the published blog."""
+"""Terminal prototype for questions about the blog."""
 
 from __future__ import annotations
 
@@ -12,13 +12,14 @@ import sys
 import unicodedata
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlunsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 import xml.etree.ElementTree as ET
 
 from infrastructure.adapters.llm.gemini_service import GeminiService
 from infrastructure.adapters.llm.groq_service import GroqService
 
 SITE = "https://opinionpickle.com"
+LOCAL_SITE = "http://localhost:1313"
 SECTIONS = {
     "asklar-ve-dertler",
     "ayrilikli-gunler",
@@ -46,32 +47,42 @@ def is_blog_url(url: str) -> bool:
     parts = urlsplit(url)
     return (
         parts.scheme == "https"
-        and parts.netloc.lower() in {"opinionpickle.com", "www.opinionpickle.com"}
+        and parts.netloc.lower() in {"opinionpickle.com", "www.opinionpickle.com", "paslanpatir.github.io"}
         and not parts.query
         and not parts.fragment
     )
 
 
-def published_post_urls(sitemap: bytes) -> list[str]:
+def is_local_url(url: str) -> bool:
+    parts = urlsplit(url)
+    return parts.scheme == "http" and parts.netloc.lower() == "localhost:1313" and not parts.query and not parts.fragment
+
+
+def published_post_urls(sitemap: bytes, local_site: bool = False) -> list[str]:
     try:
         root = ET.fromstring(sitemap)
     except ET.ParseError as exc:
-        raise RuntimeError("The live sitemap is not valid XML.") from exc
+        raise RuntimeError("The selected site's sitemap is not valid XML.") from exc
     namespace = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
     if root.tag != f"{namespace}urlset":
-        raise RuntimeError("The live sitemap is not a sitemap URL set.")
+        raise RuntimeError("The selected site's sitemap is not a sitemap URL set.")
     urls = []
     for element in root.findall(f"{namespace}url/{namespace}loc"):
         url = (element.text or "").strip()
         parts = urlsplit(url)
         segments = [part for part in parts.path.split("/") if part]
-        if parts.scheme not in {"http", "https"}:
-            continue
-        secure_url = urlunsplit(("https", parts.netloc, parts.path, parts.query, parts.fragment))
-        if is_blog_url(secure_url) and len(segments) == 2 and segments[0] in SECTIONS:
-            urls.append(secure_url)
+        if local_site:
+            post_url = url
+            valid_url = is_local_url(post_url)
+        else:
+            if parts.scheme not in {"http", "https"}:
+                continue
+            post_url = urlunsplit(("https", parts.netloc, parts.path, parts.query, parts.fragment))
+            valid_url = is_blog_url(post_url)
+        if valid_url and len(segments) == 2 and segments[0] in SECTIONS:
+            urls.append(post_url)
     if not urls:
-        raise RuntimeError("No published post URLs were found in the live sitemap.")
+        raise RuntimeError("No post URLs were found in the selected site's sitemap.")
     return list(dict.fromkeys(urls))
 
 
@@ -113,37 +124,45 @@ class PostParser(HTMLParser):
             self.body_parts.append(data)
 
 
-def read_live_page(url: str) -> bytes:
-    if not is_blog_url(url):
-        raise ValueError("Only the blog's HTTPS domain is allowed.")
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def read_live_page(url: str, local_site: bool = False) -> bytes:
+    is_allowed = is_local_url if local_site else is_blog_url
+    if not is_allowed(url):
+        raise ValueError("The URL does not belong to the selected blog source.")
     request = Request(url, headers={"User-Agent": "OpinionPickleLocalChat/1.0"})
     try:
-        with urlopen(request, timeout=15) as response:
-            if not is_blog_url(response.geturl()):
+        open_url = build_opener(NoRedirect()).open if local_site else urlopen
+        with open_url(request, timeout=15) as response:
+            if not is_allowed(response.geturl()):
                 raise RuntimeError("The blog redirected to an unexpected domain.")
             data = response.read(MAX_PAGE_BYTES + 1)
     except HTTPError as exc:
-        raise RuntimeError(f"Could not read the live blog: HTTP {exc.code}.") from exc
+        raise RuntimeError(f"Could not read the selected blog: HTTP {exc.code}.") from exc
     except URLError as exc:
-        raise RuntimeError("Could not connect to the live blog.") from exc
+        raise RuntimeError("Could not connect to the selected blog.") from exc
     if len(data) > MAX_PAGE_BYTES:
-        raise RuntimeError("A live blog response was too large.")
+        raise RuntimeError("A blog response was too large.")
     return data
 
 
-def load_published_posts() -> list[PublishedPost]:
-    urls = published_post_urls(read_live_page(f"{SITE}/sitemap.xml"))
+def load_published_posts(local_site: bool = False) -> list[PublishedPost]:
+    site = LOCAL_SITE if local_site else SITE
+    urls = published_post_urls(read_live_page(f"{site}/sitemap.xml", local_site), local_site)
     posts = []
     for url in urls:
         parser = PostParser()
         try:
-            parser.feed(read_live_page(url).decode("utf-8"))
+            parser.feed(read_live_page(url, local_site).decode("utf-8"))
         except UnicodeDecodeError as exc:
-            raise RuntimeError(f"Could not decode the published page: {url}") from exc
+            raise RuntimeError(f"Could not decode the blog page: {url}") from exc
         title = " ".join(" ".join(parser.title_parts).split())
         text = " ".join(" ".join(parser.body_parts).split())
         if not title or not text:
-            raise RuntimeError(f"Could not extract the published post: {url}")
+            raise RuntimeError(f"Could not extract the blog post: {url}")
         posts.append(PublishedPost(title, url, text))
     return posts
 
@@ -188,7 +207,7 @@ def groq_credentials(model: str | None) -> tuple[str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Chat locally about published Opinion Pickle posts.")
+    parser = argparse.ArgumentParser(description="Chat locally about Opinion Pickle posts.")
     providers = parser.add_mutually_exclusive_group()
     providers.add_argument("--enable-gemini", action="store_true", help="explicitly enable Gemini API calls")
     providers.add_argument("--enable-groq", action="store_true", help="explicitly enable Groq API calls")
@@ -198,6 +217,10 @@ def main(argv: list[str] | None = None) -> int:
         help="confirm you have checked the project's billing and model eligibility",
     )
     parser.add_argument("--model", help="model ID eligible for your account's free tier")
+    parser.add_argument(
+        "--local-site", action="store_true",
+        help="read localhost:1313 instead of the published site; excerpts may include drafts",
+    )
     parser.add_argument(
         "--max-requests", type=int, default=5,
         help="maximum API requests for this session (default: 5)",
@@ -219,12 +242,16 @@ def main(argv: list[str] | None = None) -> int:
             service = GroqService(api_key, model)
         else:
             service = GeminiService(os.environ.get("GEMINI_API_KEY", ""), args.model or "")
-        print("Loading published posts from the live site...")
-        posts = load_published_posts()
+        if args.local_site:
+            print("Loading local posts, which may include unpublished drafts.")
+        else:
+            print("Loading published posts from the live site...")
+        posts = load_published_posts(args.local_site)
     except (ValueError, RuntimeError) as exc:
         print(f"Cannot start chatbot: {exc}", file=sys.stderr)
         return 1
-    print(f"Loaded {len(posts)} published posts. Type 'quit' to exit.")
+    source_label = "local" if args.local_site else "published"
+    print(f"Loaded {len(posts)} {source_label} posts. Type 'quit' to exit.")
     print(f"Questions and selected post excerpts will be sent to {'Groq' if args.enable_groq else 'Google'}.")
     requests_sent = 0
     while True:
@@ -242,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         matches = find_posts(query, posts)
         if not matches:
-            print("No matching published posts were found. Try different keywords.")
+            print(f"No matching {source_label} posts were found. Try different keywords.")
             continue
         context = "\n\n".join(f"Title: {post.title}\nText: {post.text[:4000]}" for post in matches)
         prompt = (
@@ -260,7 +287,7 @@ def main(argv: list[str] | None = None) -> int:
         except RuntimeError as exc:
             print(f"{provider} error: {exc}", file=sys.stderr)
             continue
-        print(f"\nBot: {answer}\n\nRelated published posts:")
+        print(f"\nBot: {answer}\n\nRelated {source_label} posts:")
         for post in matches:
             print(f"- {post.title}: {post.url}")
 

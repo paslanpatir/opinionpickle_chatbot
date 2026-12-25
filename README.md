@@ -18,9 +18,22 @@ An LLM-powered chatbot that answers questions about blog posts from [opinionpick
 The separate `local_blog_chat.py` prototype answers questions about published
 posts and prints links to its matches. It runs only in your terminal; it does
 not add a chatbot to the public website or start a web server. It reads the
-live site's sitemap and published post pages each time it starts, rather than
-using the old scraped database. Its keyword matching is basic, so rephrase a
-question if it finds no match.
+live site's sitemap and published post pages each time it starts by default,
+rather than using the old scraped database. Its keyword matching is basic, so
+rephrase a question if it finds no match.
+
+To read the site running at `http://localhost:1313` instead, start that site
+first and add `--local-site`, for example:
+
+```powershell
+python local_blog_chat.py --enable-groq --confirm-free-tier --local-site
+```
+
+The local sitemap may include unpublished drafts. Questions and matching
+excerpts, including drafts, are sent to the selected AI provider. Only use
+this option for content you are comfortable sharing; do not enter sensitive
+information. The local server must remain running. Without `--local-site`, the
+prototype continues to use the published site.
 
 ### Groq
 
@@ -103,10 +116,10 @@ exit and clear the key from the current PowerShell session with:
 Remove-Item Env:\GEMINI_API_KEY
 ```
 
-The prototype requires access to the live site's sitemap and articles. It
-selects only post URLs in the configured public sections; drafts and local
-unpublished changes are not read. Review the answers and linked sources: AI
-responses can still be inaccurate.
+The prototype requires access to the selected site's sitemap and articles. It
+selects post URLs in the configured sections. The live-site mode does not read
+local unpublished changes. Review the answers and linked sources: AI responses
+can still be inaccurate.
 
 ## Setup
 

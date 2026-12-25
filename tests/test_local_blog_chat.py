@@ -23,6 +23,32 @@ class LocalBlogChatTests(unittest.TestCase):
             ["https://opinionpickle.com/sanrilar/bir-yazi/"],
         )
 
+    def test_local_sitemap_only_includes_local_posts_in_selected_sections(self):
+        sitemap = b"""<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+          <url><loc>http://localhost:1313/sanrilar/bir-yazi/</loc></url>
+          <url><loc>http://localhost:1313/sanrilar/</loc></url>
+          <url><loc>http://localhost:1313/tags/test/</loc></url>
+          <url><loc>https://opinionpickle.com/sanrilar/bir-yazi/</loc></url>
+          <url><loc>http://localhost:1313.evil.test/sanrilar/bir-yazi/</loc></url>
+        </urlset>"""
+        self.assertEqual(
+            local_blog_chat.published_post_urls(sitemap, local_site=True),
+            ["http://localhost:1313/sanrilar/bir-yazi/"],
+        )
+
+    @patch("local_blog_chat.build_opener")
+    def test_local_reader_rejects_external_urls_and_redirects(self, build_opener):
+        with self.assertRaises(ValueError):
+            local_blog_chat.read_live_page("https://opinionpickle.com/sanrilar/test/", local_site=True)
+        build_opener.assert_not_called()
+        build_opener.return_value.open.side_effect = HTTPError(
+            "http://localhost:1313/sanrilar/test/", 302, "redirect", {}, None
+        )
+        with self.assertRaisesRegex(RuntimeError, "HTTP 302"):
+            local_blog_chat.read_live_page("http://localhost:1313/sanrilar/test/", local_site=True)
+        handler = build_opener.call_args.args[0]
+        self.assertIsNone(handler.redirect_request(None, None, 302, "", {}, "https://example.test/"))
+
     def test_parses_nested_post_content_without_scripts(self):
         parser = local_blog_chat.PostParser()
         parser.feed(
@@ -150,6 +176,28 @@ class LocalBlogChatTests(unittest.TestCase):
         self.assertIn(post.url, output.getvalue())
         self.assertIn("sent to Groq", output.getvalue())
         self.assertIn("request limit", output.getvalue())
+
+    @patch("local_blog_chat.GroqService")
+    @patch("local_blog_chat.load_published_posts")
+    def test_local_site_opt_in_warns_and_returns_local_links(self, load_posts, service):
+        post = local_blog_chat.PublishedPost(
+            "Deniz", "http://localhost:1313/sanrilar/deniz/", "Deniz mavidir."
+        )
+        load_posts.return_value = [post]
+        service.return_value.chat.return_value = "Deniz mavidir."
+        output = StringIO()
+        with (
+            patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}, clear=True),
+            patch("builtins.input", side_effect=["deniz", "quit"]),
+            contextlib.redirect_stdout(output),
+        ):
+            result = local_blog_chat.main(["--enable-groq", "--confirm-free-tier", "--local-site"])
+        self.assertEqual(result, 0)
+        load_posts.assert_called_once_with(True)
+        self.assertIn("unpublished drafts", output.getvalue())
+        self.assertIn("sent to Groq", output.getvalue())
+        self.assertIn(post.url, output.getvalue())
+        service.return_value.chat.assert_called_once()
 
 
 class GeminiServiceTests(unittest.TestCase):
