@@ -156,6 +156,10 @@ computer's `localhost:1313`. Its interface offers three options:
   post and each recommendation to the configured provider.
 
 Semantic results are approximate, not verified claims about themes or tone.
+The **Özetlerle bloga sor** option sends the entire author-provided summary file
+and selected post excerpts to the selected provider. See the
+[chatbot guide](docs/CHATBOT_GUIDE.md#4-özetlerle-bloga-sor-ask-using-summaries)
+for the required JSON file and its format.
 The free embedding model runs inside the app; it downloads on first use and
 builds an index of all published post passages, so initial use can take time
 and memory. Streamlit Community Cloud's available resources may limit it. The

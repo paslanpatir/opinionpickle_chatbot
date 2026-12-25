@@ -2,11 +2,34 @@ import importlib.util
 from io import BytesIO
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
 from local_blog_chat import PublishedPost
+from web_app.blog_summaries import BlogSummary, load_summaries
+
+
+class BlogSummaryFileTests(unittest.TestCase):
+    def test_summary_file_validation(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "summaries.json"
+            with self.assertRaisesRegex(ValueError, "bulunamadı"):
+                load_summaries(path)
+            path.write_text("{", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "JSON"):
+                load_summaries(path)
+            entry = {"url": "https://example.test/a", "title": "Deniz", "summary": "Deniz yazısı."}
+            path.write_text(json.dumps([entry], ensure_ascii=False), encoding="utf-8")
+            document, summaries = load_summaries(path)
+            self.assertEqual(json.loads(document), [entry])
+            self.assertEqual(summaries, [BlogSummary(entry["url"], "Deniz", "Deniz yazısı.", ())])
+            for content in ([entry, entry], [{**entry, "keywords": "deniz"}], []):
+                with self.subTest(content=content):
+                    path.write_text(json.dumps(content), encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        load_summaries(path)
 
 if importlib.util.find_spec("streamlit") is not None:
     import streamlit as st
@@ -25,6 +48,87 @@ class StreamlitAppTests(unittest.TestCase):
 
     def click(self, app, label):
         next(button for button in app.button if button.label == label).click().run()
+
+    @unittest.skipUnless(importlib.util.find_spec("sentence_transformers"), "Semantic search is optional")
+    @patch("web_app.blog_summaries.load_summaries")
+    @patch("web_app.semantic_search.search_excerpts")
+    @patch("web_app.semantic_search.build_index")
+    @patch("sentence_transformers.SentenceTransformer")
+    @patch("infrastructure.adapters.llm.gemini_service.GeminiService.chat")
+    @patch("local_blog_chat.load_published_posts")
+    def test_summary_question_sends_entire_document_and_original_excerpt(
+        self, load_posts, chat, model, build_index, search_excerpts, load_summaries_mock
+    ):
+        load_posts.return_value = [self.post]
+        summary = BlogSummary(self.post.url, "Deniz", "Deniz üzerine bir yazı.", ("okyanus",))
+        unmatched = [
+            BlogSummary(f"https://example.test/{i}", f"Yazı {i}", f"Özet {i}", ())
+            for i in range(6)
+        ]
+        document = json.dumps([
+            {"url": item.url, "title": item.title, "summary": item.summary, "keywords": item.keywords}
+            for item in [summary, *unmatched]
+        ], ensure_ascii=False, indent=2)
+        load_summaries_mock.return_value = document, [summary, *unmatched]
+        build_index.return_value = "test-index"
+        search_excerpts.return_value = [self.post]
+        chat.return_value = "Deniz mavidir."
+        app = AppTest.from_file(self.app_path)
+        app.secrets["GEMINI_API_KEY"] = "test-key"
+        app.run()
+        app.radio[0].set_value("Özetlerle bloga sor").run()
+        self.assertTrue(any("6 özet" in warning.value for warning in app.warning))
+        app.text_input[0].set_value("okyanus")
+        self.click(app, "Özetlerde ara")
+        self.assertFalse(app.exception)
+        chat.assert_called_once()
+        prompt = chat.call_args.args[0][0]["content"]
+        self.assertIn(document, prompt)
+        self.assertIn("Özet 5", prompt)
+        self.assertIn("Deniz mavidir.", prompt)
+        self.assertEqual(app.get("link_button")[0].proto.url, self.post.url)
+        build_index.assert_called_once()
+        app.run()
+        chat.assert_called_once()
+
+    @patch("web_app.blog_summaries.load_summaries")
+    @patch("infrastructure.adapters.llm.gemini_service.GeminiService.chat")
+    @patch("local_blog_chat.load_published_posts")
+    def test_missing_summaries_are_reported_without_request(self, load_posts, chat, load_summaries_mock):
+        load_posts.return_value = [self.post]
+        app = AppTest.from_file(self.app_path).run()
+        load_summaries_mock.side_effect = ValueError("Özet dosyası bulunamadı")
+        app.radio[0].set_value("Özetlerle bloga sor").run()
+        self.assertTrue(any("kullanılamıyor" in element.value for element in app.error))
+        chat.assert_not_called()
+
+    @unittest.skipUnless(importlib.util.find_spec("sentence_transformers"), "Semantic search is optional")
+    @patch("web_app.blog_summaries.load_summaries")
+    @patch("web_app.semantic_search.search_excerpts")
+    @patch("web_app.semantic_search.build_index")
+    @patch("sentence_transformers.SentenceTransformer")
+    @patch("infrastructure.adapters.llm.gemini_service.GeminiService.chat")
+    @patch("local_blog_chat.load_published_posts")
+    def test_summary_provider_timeout_shows_error_and_sources(
+        self, load_posts, chat, model, build_index, search_excerpts, load_summaries_mock
+    ):
+        load_posts.return_value = [self.post]
+        load_summaries_mock.return_value = (
+            '[{"summary": "Deniz özeti."}]', [BlogSummary(self.post.url, "Deniz", "Deniz özeti.", ())]
+        )
+        build_index.return_value = "test-index"
+        search_excerpts.return_value = [self.post]
+        chat.side_effect = TimeoutError("The read operation timed out")
+        app = AppTest.from_file(self.app_path)
+        app.secrets["GEMINI_API_KEY"] = "test-key"
+        app.run()
+        app.radio[0].set_value("Özetlerle bloga sor").run()
+        app.text_input[0].set_value("deniz")
+        self.click(app, "Özetlerde ara")
+        self.assertFalse(app.exception)
+        self.assertTrue(any("başarısız oldu" in element.value for element in app.error))
+        self.assertTrue(any("timed out" in element.value for element in app.caption))
+        self.assertIn("Deniz özeti.", app.text[0].value)
 
     @unittest.skipUnless(importlib.util.find_spec("sentence_transformers"), "Semantic search is optional")
     @patch("web_app.semantic_search.search_excerpts")
@@ -189,6 +293,26 @@ class StreamlitAppTests(unittest.TestCase):
         self.assertTrue(any("quota or rate limit" in element.value for element in app.caption))
         self.assertIn("Deniz mavidir.", app.text[0].value)
         chat.assert_called_once()
+
+    @unittest.skipUnless(importlib.util.find_spec("sentence_transformers"), "Semantic search is optional")
+    @patch("web_app.semantic_search.search_excerpts")
+    @patch("web_app.semantic_search.build_index")
+    @patch("sentence_transformers.SentenceTransformer")
+    @patch("infrastructure.adapters.llm.gemini_service.urlopen")
+    @patch("local_blog_chat.load_published_posts")
+    def test_gemini_http_meaning_is_shown_to_visitor(self, load_posts, urlopen, model, build_index, search):
+        load_posts.return_value = [self.post]
+        build_index.return_value = "test-index"
+        search.return_value = [self.post]
+        urlopen.side_effect = HTTPError("https://example.test", 503, "unavailable", {}, None)
+        app = AppTest.from_file(self.app_path)
+        app.secrets["GEMINI_API_KEY"] = "test-key"
+        app.run()
+        app.text_input[0].set_value("deniz")
+        self.click(app, "Sor")
+        self.assertFalse(app.exception)
+        self.assertTrue(any("HTTP 503" in item.value and "geçici olarak" in item.value for item in app.caption))
+        self.assertIn("Deniz mavidir.", app.text[0].value)
 
     @patch("infrastructure.adapters.llm.gemini_service.GeminiService.chat")
     @patch("local_blog_chat.load_published_posts")

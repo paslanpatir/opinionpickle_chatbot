@@ -3,7 +3,7 @@ from io import BytesIO, StringIO
 import json
 import unittest
 from unittest.mock import patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 import local_blog_chat
 from infrastructure.adapters.llm.gemini_service import GeminiService
@@ -301,6 +301,43 @@ class GeminiServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "quota or rate limit"):
             service.chat([{"role": "user", "content": "test"}])
         self.assertEqual(urlopen.call_count, 1)
+
+    @patch("infrastructure.adapters.llm.gemini_service.urlopen")
+    def test_http_errors_include_safe_meaning_and_are_logged(self, urlopen):
+        service = GeminiService("secret-key", "test-model")
+        for code, meaning in ((429, "kota veya hız"), (503, "geçici olarak"), (418, "beklenmeyen")):
+            with self.subTest(code=code):
+                urlopen.side_effect = HTTPError(
+                    "https://example.test/secret-key", code, "secret-key", {},
+                    BytesIO(b"secret-key private prompt"),
+                )
+                with self.assertLogs("infrastructure.adapters.llm.gemini_service", level="WARNING") as logs:
+                    with self.assertRaises(RuntimeError) as error:
+                        service.chat([{"role": "user", "content": "private prompt"}])
+                self.assertIn(f"HTTP {code}", str(error.exception))
+                self.assertIn(meaning, str(error.exception))
+                self.assertIn(meaning, logs.output[0])
+                for text in (str(error.exception), logs.output[0]):
+                    self.assertNotIn("secret-key", text)
+                    self.assertNotIn("private prompt", text)
+        self.assertEqual(urlopen.call_count, 3)
+
+    @patch("infrastructure.adapters.llm.gemini_service.urlopen")
+    def test_timeout_and_connection_errors_are_distinguished(self, urlopen):
+        service = GeminiService("test-key", "test-model")
+        cases = (
+            (TimeoutError("read timed out"), "zaman aşımı"),
+            (URLError(TimeoutError("connection timed out")), "zaman aşımı"),
+            (URLError("unavailable"), "bağlantı hatası"),
+        )
+        for exception, meaning in cases:
+            with self.subTest(exception=exception):
+                urlopen.side_effect = exception
+                with self.assertLogs("infrastructure.adapters.llm.gemini_service", level="WARNING") as logs:
+                    with self.assertRaises(RuntimeError) as error:
+                        service.chat([{"role": "user", "content": "test"}])
+                self.assertIn(meaning, str(error.exception))
+                self.assertIn(meaning, logs.output[0])
 
     @patch("infrastructure.adapters.llm.gemini_service.urlopen")
     def test_incomplete_answer_is_reported_instead_of_returning_partial_text(self, urlopen):

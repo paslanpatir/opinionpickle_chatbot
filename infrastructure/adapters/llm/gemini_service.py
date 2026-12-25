@@ -1,12 +1,29 @@
 """Gemini text generation adapter for the local chatbot."""
 
 import json
+import logging
 import re
 from typing import Dict, List, Optional
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from ports.llm.llm_service_port import LLMServicePort
+
+
+logger = logging.getLogger(__name__)
+
+HTTP_ERROR_MEANINGS = {
+    400: "Geçersiz istek veya model ayarı.",
+    401: "Kimlik doğrulaması başarısız; API anahtarını kontrol edin.",
+    403: "Erişim reddedildi; proje ve model izinlerini kontrol edin.",
+    404: "Model veya API adresi bulunamadı.",
+    408: "İstek zaman aşımına uğradı.",
+    429: "Gemini quota or rate limit reached; kota veya hız sınırı aşılmış olabilir.",
+    500: "Gemini sunucusunda dahili bir hata oluştu.",
+    502: "Gemini hizmetinden geçersiz bir yanıt alındı.",
+    503: "Gemini hizmeti geçici olarak kullanılamıyor veya yoğun olabilir.",
+    504: "Gemini hizmetinden zamanında yanıt alınamadı.",
+}
 
 
 class GeminiService(LLMServicePort):
@@ -53,11 +70,21 @@ class GeminiService(LLMServicePort):
             with urlopen(request, timeout=60) as response:
                 data = json.load(response)
         except HTTPError as exc:
-            if exc.code == 429:
-                raise RuntimeError("Gemini quota or rate limit reached. No paid fallback was attempted.") from exc
-            raise RuntimeError(f"Gemini request failed with HTTP {exc.code}.") from exc
+            meaning = HTTP_ERROR_MEANINGS.get(exc.code, "Gemini isteği beklenmeyen bir HTTP hatasıyla başarısız oldu.")
+            message = f"Gemini HTTP {exc.code}: {meaning}"
+            logger.warning("%s", message)
+            raise RuntimeError(message) from exc
+        except TimeoutError as exc:
+            message = "Gemini zaman aşımı: Servisten zamanında yanıt alınamadı."
+            logger.warning("%s", message)
+            raise RuntimeError(message) from exc
         except URLError as exc:
-            raise RuntimeError("Could not connect to Gemini.") from exc
+            if isinstance(exc.reason, TimeoutError):
+                message = "Gemini zaman aşımı: Servise zamanında bağlanılamadı."
+            else:
+                message = "Gemini bağlantı hatası: Servise bağlanılamadı."
+            logger.warning("%s", message)
+            raise RuntimeError(message) from exc
         except (ValueError, UnicodeDecodeError) as exc:
             raise RuntimeError("Gemini returned an invalid response.") from exc
 

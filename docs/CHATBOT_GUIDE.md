@@ -11,8 +11,9 @@ results are selected, and what the app cannot currently do.
 | **Bloga sor** | Ask a question about selected blog posts. | Yes, for ordinary questions. Recognized count questions do not use the provider. |
 | **Yazı bul** | Find posts that may be relevant to a topic or phrase. | No. |
 | **Benzer yazılar** | Find posts similar to a selected post. | Only if the visitor clicks **Benzerlikleri açıkla**. |
+| **Özetlerle bloga sor** | Ask a question using author-provided summaries and relevant post excerpts. | Yes. |
 
-All three options use the same published blog content, but they search it in
+All four options use the same published blog content, but they search it in
 different ways. None provides a guaranteed complete or correct interpretation
 of every post.
 
@@ -124,6 +125,56 @@ describe their similarities in Turkish. This sends the titles and the first
 The explanation is based on those excerpts only and may be inaccurate.
 Finding the recommendations does not itself call the provider.
 
+## 4. Özetlerle bloga sor: ask using summaries
+
+The blog owner supplies one UTF-8 JSON file at `data/blog_summaries.json`.
+Choose **Özetlerle bloga sor**, enter a question, and click **Özetlerde ara**.
+The app sends the entire JSON summary file and the question to the configured
+provider. It also uses the local embedding model to select up to five relevant
+original post excerpts, which it sends alongside the file. The answer,
+selected post links, and sources are shown in the app.
+
+Excerpt search is approximate and can return unrelated results. Summaries can
+be incomplete, outdated, or inaccurate, so answers can omit details and cannot
+reliably count posts by topic. The feature makes one provider request per
+submitted question. Sending the full file on every request increases token
+usage and may cause slower responses or exceed the provider's limits; it does
+not increase provider quotas.
+
+### Prepare the summaries
+
+Create `data/blog_summaries.json` as a JSON array, for example:
+
+```json
+[
+  {
+    "url": "https://opinionpickle.com/sanrilar/example/",
+    "title": "Yazı başlığı",
+    "summary": "Yazının ana fikrini ve önemli ayrıntılarını anlatan kısa, doğru bir özet.",
+    "keywords": ["tema", "başka bir tema"]
+  }
+]
+```
+
+Replace the example with real posts. Each entry needs a unique `url`, `title`,
+and `summary`; `keywords` is an optional array of nonempty strings. Use the
+exact published URL from the sitemap, including its trailing slash if present.
+All entries are sent, including summaries whose URLs do not match loaded
+published posts; unmatched URLs are reported in the app. Suggested links
+come from published posts selected by excerpt search. A missing, empty, or
+invalid file is reported rather than silently ignored.
+
+For good results, write accurate, distinctive summaries in the post's language,
+about two to five sentences each, and add relevant keywords without inventing
+details.
+
+**Reminder:** Whenever you publish a new post, add its URL, title, summary,
+and optional keywords to `data/blog_summaries.json` in the chatbot repository.
+Update its entry when you edit a post. If you also maintain a copy in the blog
+repository, keep the chatbot copy in sync. Commit and deploy the updated file
+so Streamlit Community Cloud receives it. Local changes are read on the next
+app rerun. Do not put sensitive information or API keys in the file.
+
 ## Model, caching, and performance
 
 The embedding model runs on the app's CPU, not through the provider. It is downloaded
@@ -143,6 +194,8 @@ not.
 - For an ordinary **Bloga sor** question, the question and selected excerpts
   are sent to the configured provider automatically; there is no separate
   approval dialog. The app displays which provider is selected.
+- **Özetlerle bloga sor** sends the entire author-provided summary file and
+  selected excerpts with each submitted question.
 - **Yazı bul** and recommendation ranking do not send content to that provider.
   The optional explanation does send the excerpts described above.
 - Public visitors use the app owner's selected provider account and quota. The app has no
@@ -286,6 +339,29 @@ Cloud installation and available resources should be verified in the actual
 deployment.
 
 ## Troubleshooting
+
+Gemini errors include a short explanation under **Teknik ayrıntı** and in the
+app's server logs. The HTTP code indicates a category, not necessarily the
+exact cause:
+
+| Gemini error | Meaning and what to check |
+| --- | --- |
+| 400 | The request or a model setting is invalid. Check the model and its supported settings. |
+| 401 | Authentication failed. Check the API key privately. |
+| 403 | Access was denied. Check project permissions and model availability. |
+| 404 | The model or API endpoint was not found. Check the model ID. |
+| 408 | The request timed out. Try again later. |
+| 429 | A quota or rate limit may have been reached. Check the project's limits in AI Studio. |
+| 500 | Gemini encountered an internal error. Try again later. |
+| 502 | The Gemini service returned an invalid upstream response. Try again later. |
+| 503 | The service may be temporarily unavailable or busy. Try again later. |
+| 504 | The service did not respond in time. Try again later. |
+| Connection error or timeout | The app could not connect or did not receive a response in time. Check connectivity and try again. |
+
+These logs contain the error category and explanation, not the API key,
+question, or raw provider error response. There is no automatic retry or
+provider fallback. See [Google's API error reference](https://ai.google.dev/gemini-api/docs/api-errors)
+for further details.
 
 | Symptom | What to check |
 | --- | --- |

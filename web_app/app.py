@@ -201,6 +201,94 @@ def is_topic_count_question(question: str) -> bool:
     return bool(turkish or english)
 
 
+def render_summary_questions(posts: list[PublishedPost]) -> None:
+    from web_app.blog_summaries import load_summaries
+
+    try:
+        document, summaries = load_summaries()
+    except ValueError as exc:
+        st.error("Yazı özetleri kullanılamıyor.")
+        st.caption(f"Teknik ayrıntı: {exc}")
+        return
+
+    posts_by_url = {post.url: post for post in posts}
+    unmatched = sum(summary.url not in posts_by_url for summary in summaries)
+    if unmatched:
+        st.warning(
+            f"{unmatched} özet yayımlanmış bir yazıyla eşleşmedi; yine de sağlayıcıya gönderilecek. "
+            "URL'leri kontrol edin."
+        )
+
+    try:
+        provider = selected_provider()
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+    st.caption(
+        "Sorunuz, özet dosyasının tamamı ve ilgili olabilecek yazı alıntıları "
+        f"şu sağlayıcıya gönderilir: {provider_label(provider)}."
+    )
+    st.caption(f"{len(summaries)} yazının özeti gönderilir. Ayrıca en fazla beş yazıdan alıntı seçilir.")
+    with st.form("summary_question_form"):
+        question = st.text_input("Sorunuz", max_chars=1000)
+        submitted = st.form_submit_button("Özetlerde ara")
+
+    if submitted:
+        st.session_state.summary_result = None
+        question = question.strip()
+        if not question:
+            st.warning("Lütfen bir soru yazın.")
+            return
+        try:
+            service = configured_service(provider)
+            from web_app.semantic_search import search_excerpts
+
+            with st.spinner("İlgili yazılar aranıyor..."):
+                model = embedding_model()
+                original_index = semantic_index(tuple(posts), model)
+                sources = search_excerpts(question, original_index, model)
+            context = (
+                "Özet dosyasının tamamı (JSON):\n"
+                + document
+                + "\n\nYaklaşık aramayla seçilen yazı alıntıları:\n"
+                + format_excerpts(sources, title_label="Başlık", text_label="Alıntı")
+            )
+            result = {"answer": None, "posts": sources, "context": context, "error": None, "detail": None}
+            st.session_state.summary_result = result
+            with st.spinner("Yanıt hazırlanıyor..."):
+                result["answer"] = service.chat([{
+                    "role": "user",
+                    "content": (
+                        build_prompt(question, context)
+                        + "\n\nThe summary file may be incomplete or outdated. The excerpts are approximate "
+                        "search results and may be unrelated. Do not infer a blog-wide topic count from them."
+                    ),
+                }])
+        except (ImportError, OSError, RuntimeError, ValueError, TimeoutError) as exc:
+            result = st.session_state.get("summary_result")
+            if result is None:
+                st.error("Özet araması veya sağlayıcı kullanılamıyor.")
+                st.caption(f"Teknik ayrıntı: {exc}")
+                return
+            result["error"] = f"{provider_label(provider)} isteği başarısız oldu. Lütfen daha sonra tekrar deneyin."
+            result["detail"] = str(exc) or type(exc).__name__
+
+    result = st.session_state.get("summary_result")
+    if result:
+        if result["error"]:
+            st.error(result["error"])
+            st.caption(f"Teknik ayrıntı: {result['detail']}")
+        if result["answer"]:
+            st.subheader("Yanıt")
+            st.write(result["answer"])
+        st.subheader("Seçilen yazılar")
+        st.caption("Alıntılar yaklaşık eşleşmelerdir; ilgili olmayabilir.")
+        for post in result["posts"]:
+            st.link_button(post.title, post.url)
+        with st.expander("Tüm özetler ve seçilen alıntılar"):
+            st.text(result["context"])
+
+
 def main() -> None:
     st.set_page_config(page_title="OpinionPickle Blog Sohbeti")
     st.title("OpinionPickle Blog Sohbeti")
@@ -214,7 +302,14 @@ def main() -> None:
         st.caption(f"Teknik ayrıntı: {exc}")
         return
 
-    mode = st.radio("Bir seçenek belirleyin", ["Bloga sor", "Yazı bul", "Benzer yazılar"], horizontal=True)
+    mode = st.radio(
+        "Bir seçenek belirleyin",
+        ["Bloga sor", "Yazı bul", "Benzer yazılar", "Özetlerle bloga sor"],
+        horizontal=True,
+    )
+    if mode == "Özetlerle bloga sor":
+        render_summary_questions(posts)
+        return
     if mode != "Bloga sor":
         render_discovery(posts, mode)
         return
