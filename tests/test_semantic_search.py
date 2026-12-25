@@ -1,4 +1,5 @@
 import importlib.util
+import re
 import unittest
 from unittest.mock import Mock
 
@@ -6,7 +7,7 @@ from local_blog_chat import PublishedPost
 
 if importlib.util.find_spec("sentence_transformers") is not None:
     import numpy as np
-    from web_app.semantic_search import build_index, passages, search_posts, similar_posts
+    from web_app.semantic_search import build_index, passages, search_excerpts, search_posts, similar_posts
 
 
 @unittest.skipUnless(importlib.util.find_spec("sentence_transformers"), "Optional semantic model is not installed")
@@ -15,8 +16,9 @@ class SemanticSearchTests(unittest.TestCase):
         model = Mock()
         model.max_seq_length = 62
         model.tokenizer.num_special_tokens_to_add.return_value = 2
-        model.tokenizer.encode.side_effect = lambda text, **kwargs: text.split()
-        model.tokenizer.decode.side_effect = lambda tokens, **kwargs: " ".join(tokens)
+        model.tokenizer.side_effect = lambda text, **kwargs: {
+            "offset_mapping": [(m.start(), m.end()) for m in re.finditer(r"\S+", text)]
+        }
         return model
 
     def test_passages_cover_the_end_without_redundant_tail(self):
@@ -26,6 +28,7 @@ class SemanticSearchTests(unittest.TestCase):
         chunks = passages(text, model)
         self.assertEqual(len(chunks), 3)
         self.assertIn("w109", chunks[-1])
+        self.assertEqual(passages("Aşk,   bir hikâye!", model), ["Aşk,   bir hikâye!"])
 
     def test_index_search_and_similar_use_all_post_passages(self):
         posts = (
@@ -52,6 +55,30 @@ class SemanticSearchTests(unittest.TestCase):
         matches = similar_posts(posts[1], index)
         self.assertEqual(matches[0], posts[0])
         self.assertNotIn(posts[1], matches)
+
+    def test_excerpts_include_relevant_passages_from_late_in_the_post(self):
+        post = PublishedPost(
+            "Bir yazı", "https://example.test/1",
+            " ".join(["başlangıç"] * 450 + ["ayrılık"] * 60),
+        )
+        other = PublishedPost("Yemek", "https://example.test/2", "yemek tarifi")
+
+        def encode(texts, **kwargs):
+            return np.asarray(
+                [[1.0, 0.0] if "ayrılık" in text or text == "heartbreak" else [0.0, 1.0]
+                 for text in texts],
+                dtype=np.float32,
+            )
+
+        model = self.tokenizer_model()
+        model.encode.side_effect = encode
+        index = build_index((post, other), model)
+        results = search_excerpts("heartbreak", index, model, limit=1)
+        self.assertEqual(results[0].url, post.url)
+        self.assertIn("ayrılık", results[0].text)
+        self.assertGreater(post.text.index("ayrılık"), 4000)
+        for excerpt in results[0].text.split("\n...\n"):
+            self.assertIn(excerpt, post.text)
 
     def test_empty_post_and_missing_selection_are_reported(self):
         model = self.tokenizer_model()

@@ -9,12 +9,10 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from infrastructure.adapters.llm.groq_service import GroqService
+from infrastructure.adapters.llm.gemini_service import GeminiService
 from local_blog_chat import (
-    DEFAULT_GROQ_MODEL,
     PublishedPost,
     build_prompt,
-    find_posts,
     format_excerpts,
     is_total_count_question,
     load_published_posts,
@@ -41,17 +39,14 @@ def semantic_index(posts: tuple[PublishedPost, ...], _model):
     return build_index(posts, _model)
 
 
-def configured_groq() -> GroqService:
+def configured_gemini() -> GeminiService:
     try:
-        api_key = st.secrets["GROQ_API_KEY"]
-        model = st.secrets.get("GROQ_MODEL", DEFAULT_GROQ_MODEL)
+        api_key = st.secrets["GEMINI_API_KEY"]
     except (FileNotFoundError, KeyError) as exc:
-        raise ValueError("Groq yapılandırılmamış. Uygulama sahibi Streamlit sırlarında GROQ_API_KEY ayarlamalıdır.") from exc
+        raise ValueError("Gemini yapılandırılmamış. Uygulama sahibi Streamlit sırlarında GEMINI_API_KEY ayarlamalıdır.") from exc
     if not isinstance(api_key, str) or not api_key.strip():
-        raise ValueError("Streamlit sırlarındaki GROQ_API_KEY boş olmayan bir metin olmalıdır.")
-    if not isinstance(model, str) or not model.strip():
-        raise ValueError("Streamlit sırlarındaki GROQ_MODEL boş olmayan bir metin olmalıdır.")
-    return GroqService(api_key, model)
+        raise ValueError("Streamlit sırlarındaki GEMINI_API_KEY boş olmayan bir metin olmalıdır.")
+    return GeminiService(api_key, "gemini-3.8-flash", max_output_tokens=8192, thinking_level="LOW")
 
 
 def render_discovery(posts: list[PublishedPost], mode: str) -> None:
@@ -111,7 +106,7 @@ def render_discovery(posts: list[PublishedPost], mode: str) -> None:
     st.caption("Öneriler başlık ve yazıların anlamsal benzerliğine dayanır.")
     for post in result["matches"]:
         st.link_button(post.title, post.url)
-    st.caption("Açıklama isterseniz seçilen yazının ve önerilerin ilk 1.000 karakteri Groq'a gönderilir.")
+    st.caption("Açıklama isterseniz seçilen yazının ve önerilerin ilk 1.000 karakteri Google Gemini'ye gönderilir.")
     if st.button("Benzerlikleri açıkla"):
         excerpts = [
             PublishedPost(post.title, post.url, post.text[:1000])
@@ -119,7 +114,7 @@ def render_discovery(posts: list[PublishedPost], mode: str) -> None:
         ]
         context = format_excerpts(excerpts, title_label="Başlık", text_label="Metin")
         try:
-            service = configured_groq()
+            service = configured_gemini()
             with st.spinner("Açıklama hazırlanıyor..."):
                 result["explanation"] = service.chat([{
                     "role": "user",
@@ -130,7 +125,7 @@ def render_discovery(posts: list[PublishedPost], mode: str) -> None:
                     ),
                 }])
         except (ValueError, RuntimeError) as exc:
-            st.error("Groq açıklaması alınamadı.")
+            st.error("Gemini açıklaması alınamadı.")
             st.caption(f"Teknik ayrıntı: {exc}")
     if result["explanation"]:
         st.write(result["explanation"])
@@ -178,11 +173,11 @@ def main() -> None:
         return
 
     st.caption(
-        "Anahtar kelimelerle arama yapılır. Sorunuz ve seçilen alıntılar Groq'a gönderilir."
+        "Anlamsal arama yaklaşık sonuçlar sunar. Sorunuz ve seçilen alıntılar Google Gemini'ye gönderilir."
     )
     st.caption(
-        f"{len(posts)} yayımlanmış yazı yüklendi. En fazla üç yazı gösterilir. "
-        "Yazı adı ararken başlıktaki kelimeleri doğru yazın; benzer kelimeler eşleşmeyebilir."
+        f"{len(posts)} yayımlanmış yazı yüklendi. En fazla beş yazı seçilir. "
+        "İlk aramada modelin yüklenmesi birkaç dakika sürebilir."
     )
     with st.form("question_form"):
         question = st.text_input("Sorunuz", max_chars=1000)
@@ -203,14 +198,28 @@ def main() -> None:
             st.session_state.result = {
                 "answer": (
                     "Belirli bir konuyla ilgili toplam yazı sayısını güvenilir biçimde hesaplayamıyorum. "
-                    "Bloga sor yalnızca seçilen en fazla üç yazıyı inceler. "
+                    "Bloga sor yalnızca seçilen en fazla beş yazının alıntılarını inceler. "
                     "İlgili yazıları keşfetmek için Yazı bul seçeneğini kullanabilirsiniz."
                 ),
                 "posts": [],
             }
         else:
-            matches = find_posts(question, posts)
-            if matches:
+            try:
+                service = configured_gemini()
+            except ValueError as exc:
+                st.error(str(exc))
+            else:
+                try:
+                    from web_app.semantic_search import search_excerpts
+
+                    with st.spinner("İlgili yazılar aranıyor..."):
+                        model = embedding_model()
+                        index = semantic_index(tuple(posts), model)
+                        matches = search_excerpts(question, index, model)
+                except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                    st.error("Anlamsal arama kullanılamıyor. Lütfen daha sonra tekrar deneyin.")
+                    st.caption(f"Teknik ayrıntı: {exc}")
+                    return
                 result = {
                     "answer": None,
                     "posts": matches,
@@ -220,26 +229,21 @@ def main() -> None:
                 }
                 st.session_state.result = result
                 try:
-                    service = configured_groq()
                     with st.spinner("Yanıt hazırlanıyor..."):
                         result["answer"] = service.chat([{
                             "role": "user",
                             "content": (
                                 build_prompt(question, result["context"])
-                                + "\n\nThese excerpts are a limited selection, not the entire blog. "
-                                "Do not infer a blog-wide topic count from them."
+                                + "\n\nThese excerpts are approximate search results, not the entire blog. "
+                                "Some may be unrelated to the question. If the excerpts do not provide "
+                                "an answer, say so. Do not infer a blog-wide topic count from them."
                             ),
                         }])
                 except ValueError as exc:
                     result["error"] = str(exc)
                 except RuntimeError as exc:
-                    result["error"] = "Groq isteği başarısız oldu. Lütfen daha sonra tekrar deneyin."
+                    result["error"] = "Gemini isteği başarısız oldu. Lütfen daha sonra tekrar deneyin."
                     result["detail"] = str(exc)
-            else:
-                st.warning(
-                    "Eşleşen yazı bulunamadı. Yazı adı arıyorsanız başlıktaki kelimelerin "
-                    "yazımını kontrol edin veya farklı anahtar kelimeler deneyin."
-                )
 
     result = st.session_state.get("result")
     if result:
@@ -251,7 +255,8 @@ def main() -> None:
             st.subheader("Yanıt")
             st.write(result["answer"])
         if result.get("answer") and result["posts"]:
-            st.subheader("İlgili yazılar")
+            st.subheader("Önerilen yazılar")
+            st.caption("Bunlar yaklaşık arama sonuçlarıdır; her yazı sorunuzla ilgili olmayabilir.")
             for post in result["posts"]:
                 st.link_button(post.title, post.url)
         if result.get("context"):

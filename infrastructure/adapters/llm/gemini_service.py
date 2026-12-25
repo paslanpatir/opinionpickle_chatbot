@@ -10,13 +10,22 @@ from ports.llm.llm_service_port import LLMServicePort
 
 
 class GeminiService(LLMServicePort):
-    def __init__(self, api_key: str, model: str):
+    def __init__(
+        self, api_key: str, model: str, *, max_output_tokens: int = 1024,
+        thinking_level: Optional[str] = None,
+    ):
         if not api_key.strip():
             raise ValueError("GEMINI_API_KEY is required.")
         if not re.fullmatch(r"[a-zA-Z0-9._-]+", model):
             raise ValueError("Provide a valid Gemini model ID.")
+        if max_output_tokens < 1:
+            raise ValueError("max_output_tokens must be positive.")
+        if thinking_level not in (None, "LOW", "MEDIUM", "HIGH"):
+            raise ValueError("Invalid Gemini thinking level.")
         self.api_key = api_key
         self.model = model
+        self.max_output_tokens = max_output_tokens
+        self.thinking_level = thinking_level
 
     def chat(self, messages: List[Dict[str, str]], system_prompt: Optional[str] = None) -> str:
         contents = []
@@ -28,7 +37,10 @@ class GeminiService(LLMServicePort):
         if not contents:
             raise ValueError("At least one message is required.")
 
-        payload = {"contents": contents, "generationConfig": {"maxOutputTokens": 1024}}
+        generation_config: Dict[str, object] = {"maxOutputTokens": self.max_output_tokens}
+        if self.thinking_level:
+            generation_config["thinkingConfig"] = {"thinkingLevel": self.thinking_level}
+        payload = {"contents": contents, "generationConfig": generation_config}
         if system_prompt:
             payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
         request = Request(
@@ -54,7 +66,11 @@ class GeminiService(LLMServicePort):
         candidates = data.get("candidates", [])
         if not candidates:
             raise RuntimeError("Gemini returned no answer; the request may have been blocked.")
-        parts = candidates[0].get("content", {}).get("parts", [])
+        candidate = candidates[0]
+        finish_reason = candidate.get("finishReason")
+        if finish_reason and finish_reason != "STOP":
+            raise RuntimeError(f"Gemini did not complete its answer: {finish_reason}.")
+        parts = candidate.get("content", {}).get("parts", [])
         text = "\n".join(part["text"] for part in parts if isinstance(part.get("text"), str)).strip()
         if not text:
             raise RuntimeError("Gemini returned an empty answer.")

@@ -292,6 +292,7 @@ class GeminiServiceTests(unittest.TestCase):
         request = urlopen.call_args.args[0]
         self.assertEqual(request.get_header("X-goog-api-key"), "test-key")
         self.assertIn("/models/test-model:generateContent", request.full_url)
+        self.assertEqual(json.loads(request.data)["generationConfig"], {"maxOutputTokens": 1024})
 
     @patch("infrastructure.adapters.llm.gemini_service.urlopen")
     def test_quota_failure_does_not_retry(self, urlopen):
@@ -300,6 +301,14 @@ class GeminiServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "quota or rate limit"):
             service.chat([{"role": "user", "content": "test"}])
         self.assertEqual(urlopen.call_count, 1)
+
+    @patch("infrastructure.adapters.llm.gemini_service.urlopen")
+    def test_incomplete_answer_is_reported_instead_of_returning_partial_text(self, urlopen):
+        body = {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "partial"}]}}]}
+        urlopen.return_value.__enter__.return_value = BytesIO(json.dumps(body).encode())
+        service = GeminiService("test-key", "gemini-3.8-flash", max_output_tokens=8192, thinking_level="LOW")
+        with self.assertRaisesRegex(RuntimeError, "MAX_TOKENS"):
+            service.chat([{"role": "user", "content": "test"}])
 
 
 class GroqServiceTests(unittest.TestCase):

@@ -1,4 +1,6 @@
 import importlib.util
+from io import BytesIO
+import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -23,29 +25,43 @@ class StreamlitAppTests(unittest.TestCase):
     def click(self, app, label):
         next(button for button in app.button if button.label == label).click().run()
 
-    @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
+    @unittest.skipUnless(importlib.util.find_spec("sentence_transformers"), "Semantic search is optional")
+    @patch("web_app.semantic_search.search_excerpts")
+    @patch("web_app.semantic_search.build_index")
+    @patch("sentence_transformers.SentenceTransformer")
+    @patch("infrastructure.adapters.llm.gemini_service.urlopen")
     @patch("local_blog_chat.load_published_posts")
-    def test_submission_sends_once_and_shows_exact_excerpts(self, load_posts, chat):
+    def test_submission_sends_once_and_shows_exact_excerpts(self, load_posts, urlopen, model, build_index, search):
         load_posts.return_value = [self.post]
-        chat.return_value = "Deniz mavidir."
+        build_index.return_value = "test-index"
+        search.return_value = [self.post]
+        response = {"candidates": [{"content": {"parts": [{"text": "Deniz mavidir."}]}}]}
+        urlopen.return_value.__enter__.return_value = BytesIO(json.dumps(response).encode())
         app = AppTest.from_file(self.app_path)
-        app.secrets["GROQ_API_KEY"] = "test-key"
+        app.secrets["GEMINI_API_KEY"] = "test-key"
         app.run()
-        app.text_input[0].set_value("deniz")
+        app.text_input[0].set_value("okyanus")
         self.click(app, "Sor")
         self.assertFalse(app.exception)
-        chat.assert_called_once()
+        search.assert_called_once()
+        self.assertEqual(search.call_args.args[0], "okyanus")
+        urlopen.assert_called_once()
+        request = urlopen.call_args.args[0]
+        self.assertIn("/models/gemini-3.8-flash:generateContent", request.full_url)
+        payload = json.loads(request.data)
+        self.assertEqual(payload["generationConfig"]["maxOutputTokens"], 8192)
+        self.assertEqual(payload["generationConfig"]["thinkingConfig"]["thinkingLevel"], "LOW")
         excerpt = "Başlık: Deniz\nMetin: Deniz mavidir."
-        self.assertIn(excerpt, chat.call_args.args[0][0]["content"])
+        self.assertIn(excerpt, payload["contents"][0]["parts"][0]["text"])
         self.assertEqual(app.text[0].value, excerpt)
         self.assertTrue(any("Seçilen alıntılar" in expander.label for expander in app.expander))
         self.assertTrue(any("Deniz mavidir." in element.value for element in app.markdown))
         app.run()
-        chat.assert_called_once()
+        urlopen.assert_called_once()
 
-    @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
+    @patch("infrastructure.adapters.llm.gemini_service.GeminiService.chat")
     @patch("local_blog_chat.load_published_posts")
-    def test_total_count_needs_no_groq_request(self, load_posts, chat):
+    def test_total_count_needs_no_gemini_request(self, load_posts, chat):
         load_posts.return_value = [self.post]
         for question in ("Kaç yazı var?", "Kaç tane yazı var?"):
             with self.subTest(question=question):
@@ -56,7 +72,7 @@ class StreamlitAppTests(unittest.TestCase):
                 self.assertTrue(any("1 yayımlanmış yazı yüklendi" in element.value for element in app.markdown))
         chat.assert_not_called()
 
-    @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
+    @patch("infrastructure.adapters.llm.gemini_service.GeminiService.chat")
     @patch("local_blog_chat.load_published_posts")
     def test_missing_secret_is_reported_without_request(self, load_posts, chat):
         load_posts.return_value = [self.post]
@@ -67,13 +83,19 @@ class StreamlitAppTests(unittest.TestCase):
         self.assertTrue(any("yapılandırılmamış" in element.value for element in app.error))
         chat.assert_not_called()
 
-    @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
+    @unittest.skipUnless(importlib.util.find_spec("sentence_transformers"), "Semantic search is optional")
+    @patch("web_app.semantic_search.search_excerpts")
+    @patch("web_app.semantic_search.build_index")
+    @patch("sentence_transformers.SentenceTransformer")
+    @patch("infrastructure.adapters.llm.gemini_service.GeminiService.chat")
     @patch("local_blog_chat.load_published_posts")
-    def test_provider_error_is_visible_and_excerpts_are_retained(self, load_posts, chat):
+    def test_provider_error_is_visible_and_excerpts_are_retained(self, load_posts, chat, model, build_index, search):
         load_posts.return_value = [self.post]
-        chat.side_effect = RuntimeError("Groq quota or rate limit reached.")
+        build_index.return_value = "test-index"
+        search.return_value = [self.post]
+        chat.side_effect = RuntimeError("Gemini quota or rate limit reached.")
         app = AppTest.from_file(self.app_path)
-        app.secrets["GROQ_API_KEY"] = "test-key"
+        app.secrets["GEMINI_API_KEY"] = "test-key"
         app.run()
         app.text_input[0].set_value("deniz")
         self.click(app, "Sor")
@@ -83,7 +105,7 @@ class StreamlitAppTests(unittest.TestCase):
         self.assertIn("Deniz mavidir.", app.text[0].value)
         chat.assert_called_once()
 
-    @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
+    @patch("infrastructure.adapters.llm.gemini_service.GeminiService.chat")
     @patch("local_blog_chat.load_published_posts")
     def test_topic_count_does_not_claim_a_total_from_selected_posts(self, load_posts, chat):
         load_posts.return_value = [
@@ -106,18 +128,22 @@ class StreamlitAppTests(unittest.TestCase):
                 self.assertFalse(app.get("link_button"))
         chat.assert_not_called()
 
-    @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
+    @unittest.skipUnless(importlib.util.find_spec("sentence_transformers"), "Semantic search is optional")
+    @patch("web_app.semantic_search.build_index")
+    @patch("sentence_transformers.SentenceTransformer")
+    @patch("infrastructure.adapters.llm.gemini_service.GeminiService.chat")
     @patch("local_blog_chat.load_published_posts")
-    def test_no_match_does_not_send_request(self, load_posts, chat):
-        load_posts.return_value = [
-            PublishedPost("Yüzleşme", "https://opinionpickle.com/sanrilar/yuzlesme/", "Bir hikaye.")
-        ]
-        app = AppTest.from_file(self.app_path).run()
-        app.text_input[0].set_value("yüzleşmek")
+    def test_index_failure_is_reported_without_request(self, load_posts, chat, model, build_index):
+        load_posts.return_value = [self.post]
+        build_index.side_effect = RuntimeError("Index failed")
+        app = AppTest.from_file(self.app_path)
+        app.secrets["GEMINI_API_KEY"] = "test-key"
+        app.run()
+        app.text_input[0].set_value("deniz")
         self.click(app, "Sor")
         self.assertFalse(app.exception)
-        self.assertTrue(any("Eşleşen yazı bulunamadı" in element.value for element in app.warning))
-        self.assertTrue(any("yazımını kontrol edin" in element.value for element in app.warning))
+        self.assertTrue(any("Anlamsal arama kullanılamıyor" in element.value for element in app.error))
+        self.assertTrue(any("Index failed" in element.value for element in app.caption))
         chat.assert_not_called()
 
     @unittest.skipUnless(importlib.util.find_spec("sentence_transformers"), "Semantic search is optional")
@@ -125,7 +151,7 @@ class StreamlitAppTests(unittest.TestCase):
     @patch("web_app.semantic_search.build_index")
     @patch("sentence_transformers.SentenceTransformer")
     @patch("local_blog_chat.load_published_posts")
-    def test_semantic_search_shows_results_without_groq(self, load_posts, model, build_index, search):
+    def test_semantic_search_shows_results_without_gemini(self, load_posts, model, build_index, search):
         load_posts.return_value = [self.post]
         build_index.return_value = "test-index"
         search.return_value = [self.post]
@@ -139,7 +165,7 @@ class StreamlitAppTests(unittest.TestCase):
         self.assertEqual(app.get("link_button")[0].proto.url, self.post.url)
 
     @unittest.skipUnless(importlib.util.find_spec("sentence_transformers"), "Semantic search is optional")
-    @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
+    @patch("infrastructure.adapters.llm.gemini_service.GeminiService.chat")
     @patch("web_app.semantic_search.similar_posts")
     @patch("web_app.semantic_search.build_index")
     @patch("sentence_transformers.SentenceTransformer")
@@ -151,7 +177,7 @@ class StreamlitAppTests(unittest.TestCase):
         similar.return_value = [other]
         chat.return_value = "İkisi de sudan bahsediyor."
         app = AppTest.from_file(self.app_path)
-        app.secrets["GROQ_API_KEY"] = "test-key"
+        app.secrets["GEMINI_API_KEY"] = "test-key"
         app.run()
         app.radio[0].set_value("Benzer yazılar").run()
         self.click(app, "Benzer yazıları bul")

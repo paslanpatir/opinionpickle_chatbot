@@ -17,21 +17,24 @@ class SearchIndex:
     posts: tuple[PublishedPost, ...]
     titles: NDArray[np.float32]
     passages: NDArray[np.float32]
+    passage_texts: tuple[str, ...]
     owners: NDArray[np.int64]
     summaries: NDArray[np.float32]
 
 
 def passages(text: str, model: SentenceTransformer) -> list[str]:
-    tokens = model.tokenizer.encode(text, add_special_tokens=False, truncation=False)
-    if not tokens:
+    offsets = model.tokenizer(
+        text, add_special_tokens=False, truncation=False, return_offsets_mapping=True
+    )["offset_mapping"]
+    if not offsets:
         return []
     size = model.max_seq_length - model.tokenizer.num_special_tokens_to_add(pair=False)
     if size < 2:
         raise ValueError("Modelin izin verdiği metin uzunluğu geçersiz.")
     overlap = min(20, size // 4)
     return [
-        model.tokenizer.decode(tokens[start:start + size], skip_special_tokens=True)
-        for start in range(0, max(1, len(tokens) - overlap), size - overlap)
+        text[offsets[start][0]:offsets[min(start + size, len(offsets)) - 1][1]]
+        for start in range(0, max(1, len(offsets) - overlap), size - overlap)
     ]
 
 
@@ -53,10 +56,12 @@ def build_index(posts: tuple[PublishedPost, ...], model: SentenceTransformer) ->
     norms = np.linalg.norm(summaries, axis=1, keepdims=True)
     if np.any(norms == 0):
         raise ValueError("Arama dizininde geçersiz bir yazı vektörü var.")
-    return SearchIndex(posts, titles, vectors, owners_array, summaries / norms)
+    return SearchIndex(posts, titles, vectors, tuple(chunks), owners_array, summaries / norms)
 
 
-def search_posts(query: str, index: SearchIndex, model: SentenceTransformer, limit: int = 5) -> list[PublishedPost]:
+def ranked_posts(
+    query: str, index: SearchIndex, model: SentenceTransformer
+) -> tuple[list[int], NDArray[np.float32]]:
     query_vector = np.asarray(model.encode([query], normalize_embeddings=True), dtype=np.float32)[0]
     title_scores = index.titles @ query_vector
     chunk_scores = index.passages @ query_vector
@@ -67,9 +72,28 @@ def search_posts(query: str, index: SearchIndex, model: SentenceTransformer, lim
         score = 0.4 * float(title_scores[i]) + 0.6 * body_score
         if query_words & words(post.title):
             score += 0.15
-        scores.append((score, post))
-    scores.sort(key=lambda item: (-item[0], item[1].title))
-    return [post for _, post in scores[:limit]]
+        scores.append((score, i))
+    scores.sort(key=lambda item: (-item[0], index.posts[item[1]].title))
+    return [i for _, i in scores], chunk_scores
+
+
+def search_posts(query: str, index: SearchIndex, model: SentenceTransformer, limit: int = 5) -> list[PublishedPost]:
+    ranked, _ = ranked_posts(query, index, model)
+    return [index.posts[i] for i in ranked[:limit]]
+
+
+def search_excerpts(
+    query: str, index: SearchIndex, model: SentenceTransformer, limit: int = 5
+) -> list[PublishedPost]:
+    ranked, chunk_scores = ranked_posts(query, index, model)
+    results = []
+    for i in ranked[:limit]:
+        chunk_indices = np.flatnonzero(index.owners == i)
+        best = sorted(chunk_indices, key=lambda j: (-float(chunk_scores[j]), int(j)))[:3]
+        text = "\n...\n".join(index.passage_texts[j] for j in sorted(best))
+        post = index.posts[i]
+        results.append(PublishedPost(post.title, post.url, text))
+    return results
 
 
 def similar_posts(selected: PublishedPost, index: SearchIndex, limit: int = 3) -> list[PublishedPost]:
