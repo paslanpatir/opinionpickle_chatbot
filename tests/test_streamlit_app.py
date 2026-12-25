@@ -24,33 +24,20 @@ class StreamlitAppTests(unittest.TestCase):
 
     @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
     @patch("local_blog_chat.load_published_posts")
-    def test_preview_requires_approval_and_can_be_cancelled(self, load_posts, chat):
-        load_posts.return_value = [self.post]
-        app = AppTest.from_file(self.app_path).run()
-        app.text_input[0].set_value("deniz")
-        self.click(app, "Yazıları bul")
-        self.assertFalse(app.exception)
-        self.assertIn("Deniz mavidir.", app.text[0].value)
-        chat.assert_not_called()
-        self.click(app, "İptal")
-        self.assertFalse(app.exception)
-        self.assertFalse(app.text)
-        chat.assert_not_called()
-
-    @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
-    @patch("local_blog_chat.load_published_posts")
-    def test_approval_sends_previewed_context_and_shows_answer(self, load_posts, chat):
+    def test_submission_sends_once_and_shows_exact_excerpts(self, load_posts, chat):
         load_posts.return_value = [self.post]
         chat.return_value = "Deniz mavidir."
         app = AppTest.from_file(self.app_path)
         app.secrets["GROQ_API_KEY"] = "test-key"
         app.run()
         app.text_input[0].set_value("deniz")
-        self.click(app, "Yazıları bul")
-        self.click(app, "Soruyu ve alıntıları Groq'a gönder")
+        self.click(app, "Sor")
         self.assertFalse(app.exception)
         chat.assert_called_once()
-        self.assertIn("Başlık: Deniz\nMetin: Deniz mavidir.", chat.call_args.args[0][0]["content"])
+        excerpt = "Başlık: Deniz\nMetin: Deniz mavidir."
+        self.assertIn(excerpt, chat.call_args.args[0][0]["content"])
+        self.assertEqual(app.text[0].value, excerpt)
+        self.assertTrue(any("Seçilen alıntılar" in expander.label for expander in app.expander))
         self.assertTrue(any("Deniz mavidir." in element.value for element in app.markdown))
         app.run()
         chat.assert_called_once()
@@ -61,7 +48,7 @@ class StreamlitAppTests(unittest.TestCase):
         load_posts.return_value = [self.post]
         app = AppTest.from_file(self.app_path).run()
         app.text_input[0].set_value("Kaç yazı var?")
-        self.click(app, "Yazıları bul")
+        self.click(app, "Sor")
         self.assertFalse(app.exception)
         self.assertTrue(any("1 yayımlanmış yazı yüklendi" in element.value for element in app.markdown))
         chat.assert_not_called()
@@ -72,23 +59,21 @@ class StreamlitAppTests(unittest.TestCase):
         load_posts.return_value = [self.post]
         app = AppTest.from_file(self.app_path).run()
         app.text_input[0].set_value("deniz")
-        self.click(app, "Yazıları bul")
-        self.click(app, "Soruyu ve alıntıları Groq'a gönder")
+        self.click(app, "Sor")
         self.assertFalse(app.exception)
         self.assertTrue(any("yapılandırılmamış" in element.value for element in app.error))
         chat.assert_not_called()
 
     @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
     @patch("local_blog_chat.load_published_posts")
-    def test_provider_error_is_visible_and_preview_is_retained(self, load_posts, chat):
+    def test_provider_error_is_visible_and_excerpts_are_retained(self, load_posts, chat):
         load_posts.return_value = [self.post]
         chat.side_effect = RuntimeError("Groq quota or rate limit reached.")
         app = AppTest.from_file(self.app_path)
         app.secrets["GROQ_API_KEY"] = "test-key"
         app.run()
         app.text_input[0].set_value("deniz")
-        self.click(app, "Yazıları bul")
-        self.click(app, "Soruyu ve alıntıları Groq'a gönder")
+        self.click(app, "Sor")
         self.assertFalse(app.exception)
         self.assertTrue(any("başarısız oldu" in element.value for element in app.error))
         self.assertTrue(any("quota or rate limit" in element.value for element in app.caption))
@@ -99,12 +84,26 @@ class StreamlitAppTests(unittest.TestCase):
     @patch("local_blog_chat.load_published_posts")
     def test_turkish_topic_count_is_not_mistaken_for_total(self, load_posts, chat):
         load_posts.return_value = [self.post]
-        app = AppTest.from_file(self.app_path).run()
+        chat.return_value = "Bir yanıt."
+        app = AppTest.from_file(self.app_path)
+        app.secrets["GROQ_API_KEY"] = "test-key"
+        app.run()
         app.text_input[0].set_value("Deniz hakkında kaç yazı var?")
-        self.click(app, "Yazıları bul")
+        self.click(app, "Sor")
         self.assertFalse(app.exception)
-        self.assertTrue(any("Göndermeden önce" in element.value for element in app.subheader))
+        self.assertIn("Deniz mavidir.", app.text[0].value)
         self.assertFalse(any("1 yayımlanmış yazı yüklendi." in element.value for element in app.markdown))
+        chat.assert_called_once()
+
+    @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
+    @patch("local_blog_chat.load_published_posts")
+    def test_no_match_does_not_send_request(self, load_posts, chat):
+        load_posts.return_value = [self.post]
+        app = AppTest.from_file(self.app_path).run()
+        app.text_input[0].set_value("dağ")
+        self.click(app, "Sor")
+        self.assertFalse(app.exception)
+        self.assertTrue(any("Eşleşen yazı bulunamadı" in element.value for element in app.warning))
         chat.assert_not_called()
 
 
