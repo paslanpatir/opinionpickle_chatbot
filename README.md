@@ -145,22 +145,22 @@ The separate web app reads **only the published blog**; it cannot read your
 computer's `localhost:1313`. Its interface offers three options:
 
 - **Bloga sor** uses semantic search to select up to five posts and relevant
-  passages, then sends them with the question to Google Gemini 3.8 Flash.
+  passages, then sends them with the question to the configured provider.
   "Kaç yazı var?" returns the loaded total without an API request.
   Recognized topic-count questions explain that a blog-wide count cannot be
   determined from the selected excerpts; other phrasings may still produce
   inaccurate answers.
 - **Yazı bul** uses a multilingual model to suggest posts by meaning.
 - **Benzer yazılar** recommends posts by title and content similarity. An
-  optional Gemini explanation sends the first 1,000 characters of the selected
-  post and each recommendation to Google.
+  optional explanation sends the first 1,000 characters of the selected
+  post and each recommendation to the configured provider.
 
 Semantic results are approximate, not verified claims about themes or tone.
 The free embedding model runs inside the app; it downloads on first use and
 builds an index of all published post passages, so initial use can take time
 and memory. Streamlit Community Cloud's available resources may limit it. The
 model and index are cached, and the index refreshes with the published posts.
-Search and recommendations themselves do not send content to Gemini.
+Search and recommendations themselves do not send content to an AI provider.
 
 To try it locally with Python 3.10 or later:
 
@@ -170,12 +170,27 @@ To try it locally with Python 3.10 or later:
    ```
    Use the same Python environment selected in VS Code if you want editor
    diagnostics and the terminal to use the same dependencies.
-2. Create `.streamlit\secrets.toml` in the project root and add your Gemini key
-   privately, replacing the placeholder:
+2. Create `.streamlit\secrets.toml` in the project root and configure one
+   provider privately. For Gemini:
    ```toml
+   LLM_PROVIDER = "gemini"
    GEMINI_API_KEY = "YOUR_GEMINI_API_KEY"
+   GEMINI_MODEL = "gemini-3.8-flash"
    ```
-   Secret files are ignored by Git; do not commit them or share the key in chat.
+   Alternatively, for Groq:
+   ```toml
+   LLM_PROVIDER = "groq"
+   GROQ_API_KEY = "YOUR_GROQ_API_KEY"
+   GROQ_MODEL = "openai/gpt-oss-20b"
+   ```
+   Replace the placeholder with your own key. The provider defaults to Gemini
+   if `LLM_PROVIDER` is omitted; the model defaults to the model shown for the
+   selected provider if its model setting is omitted. You can set another
+   model ID available to your account. The same provider and model are used for
+   questions and optional explanations; there is no automatic provider
+   fallback. Visitors cannot change these settings.
+
+   Secret files are ignored by Git; do not commit them or share keys in chat.
 3. Run:
    ```powershell
    python -m streamlit run web_app\app.py
@@ -189,12 +204,13 @@ PyTorch dependency. Cloud installation and resource availability have not
 been verified. The app's own requirements file keeps Streamlit optional for
 the terminal app.
 
-**Public usage:** Visitors use your Gemini account and can exhaust its quota.
-The web app has no built-in rate or spending limit. Check your Google AI Studio
-plan, billing, and model availability before making it public; the app cannot
-guarantee free usage. Questions and selected excerpts are sent to Google.
-Google states that free-tier content can be used to improve its products.
-The app does not enable Google Search grounding.
+**Public usage:** Visitors use the selected provider's account and can exhaust
+its quota. The web app has no built-in rate or spending limit. Check the
+provider's plan, billing, model availability, and data terms before making it
+public; the app cannot guarantee free usage. Questions and selected excerpts
+are sent to the configured provider. Google states that Gemini free-tier
+content can be used to improve its products. The app does not enable Google
+Search grounding.
 
 ## Setup
 

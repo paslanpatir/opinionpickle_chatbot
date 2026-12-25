@@ -3,6 +3,7 @@
 import sys
 from pathlib import Path
 import re
+from typing import Literal
 import unicodedata
 
 import streamlit as st
@@ -10,13 +11,19 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from infrastructure.adapters.llm.gemini_service import GeminiService
+from infrastructure.adapters.llm.groq_service import GroqService
 from local_blog_chat import (
+    DEFAULT_GROQ_MODEL,
     PublishedPost,
     build_prompt,
     format_excerpts,
     is_total_count_question,
     load_published_posts,
 )
+from ports.llm.llm_service_port import LLMServicePort
+
+Provider = Literal["gemini", "groq"]
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -39,14 +46,45 @@ def semantic_index(posts: tuple[PublishedPost, ...], _model):
     return build_index(posts, _model)
 
 
-def configured_gemini() -> GeminiService:
+def selected_provider() -> Provider:
     try:
-        api_key = st.secrets["GEMINI_API_KEY"]
+        value = st.secrets.get("LLM_PROVIDER", "gemini")
+    except FileNotFoundError:
+        return "gemini"
+    if isinstance(value, str):
+        value = value.strip().lower()
+        if value == "gemini":
+            return "gemini"
+        if value == "groq":
+            return "groq"
+    raise ValueError("LLM_PROVIDER değeri 'gemini' veya 'groq' olmalıdır.")
+
+
+def provider_label(provider: Provider) -> str:
+    return "Google Gemini" if provider == "gemini" else "Groq"
+
+
+def configured_service(provider: Provider) -> LLMServicePort:
+    key_setting = f"{provider.upper()}_API_KEY"
+    model_setting = f"{provider.upper()}_MODEL"
+    default_model = DEFAULT_GEMINI_MODEL if provider == "gemini" else DEFAULT_GROQ_MODEL
+    try:
+        api_key = st.secrets[key_setting]
+        model = st.secrets.get(model_setting, default_model)
     except (FileNotFoundError, KeyError) as exc:
-        raise ValueError("Gemini yapılandırılmamış. Uygulama sahibi Streamlit sırlarında GEMINI_API_KEY ayarlamalıdır.") from exc
+        raise ValueError(
+            f"{provider_label(provider)} yapılandırılmamış. "
+            f"Uygulama sahibi Streamlit sırlarında {key_setting} ayarlamalıdır."
+        ) from exc
     if not isinstance(api_key, str) or not api_key.strip():
-        raise ValueError("Streamlit sırlarındaki GEMINI_API_KEY boş olmayan bir metin olmalıdır.")
-    return GeminiService(api_key, "gemini-3.8-flash", max_output_tokens=8192, thinking_level="LOW")
+        raise ValueError(f"Streamlit sırlarındaki {key_setting} boş olmayan bir metin olmalıdır.")
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError(f"Streamlit sırlarındaki {model_setting} boş olmayan bir metin olmalıdır.")
+    model = model.strip()
+    if provider == "gemini":
+        thinking_level = "LOW" if model == DEFAULT_GEMINI_MODEL else None
+        return GeminiService(api_key.strip(), model, max_output_tokens=8192, thinking_level=thinking_level)
+    return GroqService(api_key.strip(), model)
 
 
 def render_discovery(posts: list[PublishedPost], mode: str) -> None:
@@ -106,7 +144,16 @@ def render_discovery(posts: list[PublishedPost], mode: str) -> None:
     st.caption("Öneriler başlık ve yazıların anlamsal benzerliğine dayanır.")
     for post in result["matches"]:
         st.link_button(post.title, post.url)
-    st.caption("Açıklama isterseniz seçilen yazının ve önerilerin ilk 1.000 karakteri Google Gemini'ye gönderilir.")
+    try:
+        provider = selected_provider()
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+    label = provider_label(provider)
+    st.caption(
+        "Açıklama isterseniz seçilen yazının ve önerilerin ilk 1.000 karakteri "
+        f"şu sağlayıcıya gönderilir: {label}."
+    )
     if st.button("Benzerlikleri açıkla"):
         excerpts = [
             PublishedPost(post.title, post.url, post.text[:1000])
@@ -114,7 +161,7 @@ def render_discovery(posts: list[PublishedPost], mode: str) -> None:
         ]
         context = format_excerpts(excerpts, title_label="Başlık", text_label="Metin")
         try:
-            service = configured_gemini()
+            service = configured_service(provider)
             with st.spinner("Açıklama hazırlanıyor..."):
                 result["explanation"] = service.chat([{
                     "role": "user",
@@ -125,7 +172,7 @@ def render_discovery(posts: list[PublishedPost], mode: str) -> None:
                     ),
                 }])
         except (ValueError, RuntimeError) as exc:
-            st.error("Gemini açıklaması alınamadı.")
+            st.error(f"{label} açıklaması alınamadı.")
             st.caption(f"Teknik ayrıntı: {exc}")
     if result["explanation"]:
         st.write(result["explanation"])
@@ -172,9 +219,16 @@ def main() -> None:
         render_discovery(posts, mode)
         return
 
-    st.caption(
-        "Anlamsal arama yaklaşık sonuçlar sunar. Sorunuz ve seçilen alıntılar Google Gemini'ye gönderilir."
-    )
+    try:
+        provider = selected_provider()
+    except ValueError as exc:
+        provider = None
+        st.error(str(exc))
+    if provider is not None:
+        st.caption(
+            "Anlamsal arama yaklaşık sonuçlar sunar. Sorunuz ve seçilen alıntılar "
+            f"şu sağlayıcıya gönderilir: {provider_label(provider)}."
+        )
     st.caption(
         f"{len(posts)} yayımlanmış yazı yüklendi. En fazla beş yazı seçilir. "
         "İlk aramada modelin yüklenmesi birkaç dakika sürebilir."
@@ -203,9 +257,9 @@ def main() -> None:
                 ),
                 "posts": [],
             }
-        else:
+        elif provider is not None:
             try:
-                service = configured_gemini()
+                service = configured_service(provider)
             except ValueError as exc:
                 st.error(str(exc))
             else:
@@ -242,7 +296,7 @@ def main() -> None:
                 except ValueError as exc:
                     result["error"] = str(exc)
                 except RuntimeError as exc:
-                    result["error"] = "Gemini isteği başarısız oldu. Lütfen daha sonra tekrar deneyin."
+                    result["error"] = f"{provider_label(provider)} isteği başarısız oldu. Lütfen daha sonra tekrar deneyin."
                     result["detail"] = str(exc)
 
     result = st.session_state.get("result")
