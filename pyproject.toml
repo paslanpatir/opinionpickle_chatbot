@@ -1,0 +1,109 @@
+[tool.poetry]
+name = "opinionpickle-chatbot"
+version = "1.0.0"
+description = "LLM chatbot for analyzing blog posts from opinionpickle.com"
+authors = ["Your Name <your.email@example.com>"]
+readme = "README.md"
+license = "MIT"
+homepage = "https://github.com/paslanpatir/opinionpickle"
+repository = "https://github.com/paslanpatir/opinionpickle"
+keywords = ["chatbot", "llm", "blog", "nlp", "sentiment-analysis"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+
+[tool.poetry.dependencies]
+python = "^3.8"
+# Core LLM dependencies
+openai = "^1.12.0"
+anthropic = "^0.18.0"
+langchain = "^0.1.0"
+langchain-openai = "^0.0.5"
+langchain-anthropic = "^0.1.0"
+
+# Web scraping and HTTP
+requests = "^2.31.0"
+beautifulsoup4 = "^4.12.0"
+lxml = "^5.1.0"
+
+# Data processing
+pandas = "^2.2.0"
+numpy = "^1.26.0"
+
+# NLP and analysis
+nltk = "^3.8.1"
+textblob = "^0.17.1"
+scikit-learn = "^1.4.0"
+
+# Vector database and embeddings
+chromadb = "^0.4.22"
+sentence-transformers = "^2.3.0"
+
+# AWS DynamoDB
+boto3 = "^1.34.0"
+
+# MCP server
+mcp = "^0.9.0"
+
+# Environment variables
+python-dotenv = "^1.0.0"
+
+# Async support
+aiohttp = "^3.9.0"
+
+# Utilities
+tqdm = "^4.66.0"
+pydantic = "^2.5.0"
+
+[tool.poetry.group.dev.dependencies]
+# Development dependencies
+jupyter = "^1.0.0"
+ipykernel = "^6.25.0"
+pytest = "^7.4.0"
+pytest-cov = "^4.1.0"
+black = "^23.12.0"
+ruff = "^0.1.0"
+mypy = "^1.7.0"
+
+[tool.poetry.scripts]
+opinionpickle-chatbot = "main:main"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry.group.dev.dependencies.pytest]
+extras = ["cov"]
+
+[tool.black]
+line-length = 100
+target-version = ['py38', 'py39', 'py310', 'py311', 'py312']
+include = '\.pyi?$'
+
+[tool.ruff]
+line-length = 100
+target-version = "py38"
+select = ["E", "F", "I", "N", "W", "UP"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.8"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+

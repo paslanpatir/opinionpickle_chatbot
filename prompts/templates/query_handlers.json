@@ -1,0 +1,55 @@
+{
+  "theme_queries": {
+    "patterns": [
+      "theme is strong",
+      "strong theme",
+      "themes mentioned",
+      "most mentioned",
+      "theme analysis"
+    ],
+    "prompt_type": "theme_analysis"
+  },
+  "sentiment_queries": {
+    "patterns": [
+      "sentiment",
+      "emotional",
+      "tone",
+      "positive",
+      "negative",
+      "feeling"
+    ],
+    "prompt_type": "sentiment_analysis"
+  },
+  "search_queries": {
+    "patterns": [
+      "find",
+      "search",
+      "show me",
+      "which post",
+      "where is"
+    ],
+    "prompt_type": "post_search"
+  },
+  "comparison_queries": {
+    "patterns": [
+      "compare",
+      "different",
+      "similar",
+      "difference",
+      "similarity",
+      "most different",
+      "most similar"
+    ],
+    "prompt_type": "comparison"
+  },
+  "location_queries": {
+    "patterns": [
+      "which page",
+      "in which page",
+      "page number",
+      "on page"
+    ],
+    "prompt_type": "post_search"
+  }
+}
+

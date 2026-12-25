@@ -1,0 +1,57 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+ENV/
+.venv
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Environment variables
+.env
+.env.local
+
+# Data and cache
+data/raw/
+data/processed/
+cache/
+*.db
+*.sqlite
+chroma_db/
+
+# Keep data directory structure but ignore actual data files
+!data/.gitkeep
+!data/README.md
+
+# Logs
+*.log
+logs/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb_checkpoints/
+
+# Distribution
+dist/
+build/
+*.egg-info/
+
+# Poetry
+# Note: poetry.lock should be committed for reproducible builds
+# Uncomment the next line if you want to ignore it
+# poetry.lock
+
+
