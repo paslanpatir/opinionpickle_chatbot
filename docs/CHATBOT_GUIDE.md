@@ -155,19 +155,126 @@ not.
 ## Setup and deployment
 
 See the [Streamlit setup instructions](../README.md#optional-streamlit-web-app)
-for local installation, secrets, and the app entrypoint. The app owner selects
-the provider and model in Streamlit secrets, not through the public interface:
+for local installation and the app entrypoint.
 
-- Gemini: `LLM_PROVIDER = "gemini"` and `GEMINI_API_KEY`. The optional
-  `GEMINI_MODEL` defaults to `gemini-3.8-flash`.
-- Groq: `LLM_PROVIDER = "groq"` and `GROQ_API_KEY`. The optional `GROQ_MODEL`
-  defaults to `openai/gpt-oss-20b`.
+### Choose the provider and model
 
-If `LLM_PROVIDER` is omitted, Gemini is used. There is no automatic fallback:
+The app owner chooses the provider and model for all visitors. Visitors cannot
+change them in the chatbot interface. For the deployed app, open **Streamlit
+Community Cloud → your app → Settings → Secrets**. For a local web app, use
+`.streamlit/secrets.toml` in the project root instead.
+
+Choose **one** of these configurations and replace the key placeholder
+privately. Do not copy a real key into this guide, the repository, or a chat.
+
+**Gemini:**
+
+```toml
+LLM_PROVIDER = "gemini"
+GEMINI_API_KEY = "YOUR_GEMINI_API_KEY"
+GEMINI_MODEL = "gemini-3.8-flash"
+```
+
+**Groq:**
+
+```toml
+LLM_PROVIDER = "groq"
+GROQ_API_KEY = "YOUR_GROQ_API_KEY"
+GROQ_MODEL = "openai/gpt-oss-20b"
+```
+
+To switch providers, change the single `LLM_PROVIDER` setting to `gemini` or
+`groq` and make sure the corresponding API key is present. Both keys can
+remain in secrets, but only the selected provider is used. To switch models,
+change that provider's model setting to an exact model ID available to your
+account. Keep any unrelated secrets you still need.
+
+If `LLM_PROVIDER` is omitted, Gemini is used. The model setting is optional;
+the defaults are the models shown above. There is no automatic fallback:
 missing keys, invalid settings, and provider errors are reported. Model
 availability, free-tier eligibility, and prices depend on your account.
-Changing this setting affects answers and optional explanations, not the
+Changing these settings affects answers and optional explanations, not the
 local embedding model used for search.
+
+The [`llm_credentials.example.txt`](../config/llm_credentials.example.txt)
+file is a template for the older Groq terminal setup. Do not put an API key in
+that example file; the Streamlit app does not read it.
+
+### Run the web app locally on Windows
+
+These steps run the Streamlit interface on your computer. The app still reads
+the **published** blog over the internet and sends questions to the selected
+online provider; it does not read your local Hugo site or run Gemini or Groq
+on your computer.
+
+1. Open PowerShell in the project root (the folder containing `README.md`).
+   Check that Python 3.12 is available:
+
+   ```powershell
+   py -3.12 --version
+   ```
+
+   If this fails, install Python 3.12 with the Windows Python launcher and
+   reopen PowerShell.
+
+2. Create an isolated environment if you do not already have a suitable
+   `.venv` in this project:
+
+   ```powershell
+   py -3.12 -m venv .venv
+   ```
+
+   The remaining commands use that environment directly; activation is not
+   required. If you reuse an existing `.venv`, make sure it uses Python 3.12.
+
+3. Install the web app dependencies:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m pip install -r web_app\requirements.txt
+   ```
+
+   The first installation downloads PyTorch and other packages and may take
+   some time. The pinned CPU PyTorch has a Python 3.12 Windows x64 wheel.
+
+4. Create the local secrets folder if necessary, then open its secrets file:
+
+   ```powershell
+   New-Item -ItemType Directory -Force -Path .streamlit
+   notepad .streamlit\secrets.toml
+   ```
+
+   If Notepad asks to create the file, agree. Add **one** of the provider
+   configurations from [Choose the provider and model](#choose-the-provider-and-model),
+   replace the key placeholder privately, and save. If the file already
+   exists, preserve any settings you still need and avoid duplicate keys.
+   Cloud secrets are separate and do not automatically appear locally.
+
+   The local secrets file is ignored by Git, but is stored on your computer.
+   Never paste its contents into chat or commit it. **Yazı bul**, similar-post
+   ranking, and recognized count questions do not require a provider key;
+   ordinary questions and optional explanations do.
+
+5. Start the app from the same project root:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m streamlit run web_app\app.py
+   ```
+
+   Open the local URL printed in PowerShell, usually
+   `http://localhost:8501`, and select an option in the app. The first
+   semantic search downloads the embedding model if needed and builds the
+   index, so it can take several minutes. Read the terminal output if startup
+   fails.
+
+6. To stop the app, press **Ctrl+C** in its PowerShell window. If you change
+   local secrets while it is running, stop and start it again. The same
+   command in step 5 starts it next time; you do not need to recreate the
+   environment or reinstall packages on every run.
+
+For the separate terminal prototype, including its optional local Hugo mode,
+see the [terminal instructions](../README.md#local-chatbot-prototype).
+
+### Deploy to Streamlit Community Cloud
 
 For Streamlit Community Cloud, Python 3.12 is a suitable choice for the pinned
 CPU PyTorch dependency. If the dependency installer cannot find
@@ -177,11 +284,6 @@ the app's settings and secrets privately first. See
 [Streamlit's Python version instructions](https://docs.streamlit.io/deploy/streamlit-community-cloud/manage-your-app/upgrade-python).
 Cloud installation and available resources should be verified in the actual
 deployment.
-
-The separate terminal prototype has different options, including an optional
-local-site mode and an excerpt approval prompt. See the
-[terminal instructions](../README.md#local-chatbot-prototype); the web app
-does not use the terminal's local-site mode.
 
 ## Troubleshooting
 
