@@ -145,6 +145,9 @@ computer's `localhost:1313`. Its interface offers three options:
   Submitting a matching question sends it and selected excerpts to Groq. "Kaç
   yazı var?" returns the loaded total without an API request. When nothing
   matches, the spelling reminder is a general hint, not automatic correction.
+  Recognized topic-count questions explain that a blog-wide count cannot be
+  determined from the selected excerpts; other phrasings may still produce
+  inaccurate answers.
 - **Yazı bul** uses a multilingual model to suggest posts by meaning.
 - **Benzer yazılar** recommends posts by title and content similarity. An
   optional Groq explanation sends the first 1,000 characters of the selected

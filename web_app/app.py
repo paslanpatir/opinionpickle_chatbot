@@ -136,14 +136,27 @@ def render_discovery(posts: list[PublishedPost], mode: str) -> None:
         st.write(result["explanation"])
 
 
-def is_turkish_total_count_question(question: str) -> bool:
+def normalize_count_question(question: str) -> str:
     text = unicodedata.normalize("NFKD", question.casefold().replace("ı", "i"))
-    text = "".join(char for char in text if not unicodedata.combining(char))
+    return "".join(char for char in text if not unicodedata.combining(char))
+
+
+def is_turkish_total_count_question(question: str) -> bool:
+    text = normalize_count_question(question)
     return bool(re.fullmatch(
-        r"\s*(?:(?:blogda|sitede|toplam)\s+)*(?:kac\s+yazi(?:miz)?\s+var(?:dir)?|"
+        r"\s*(?:(?:blogda|sitede|toplam)\s+)*(?:kac\s+(?:tane\s+)?yazi(?:miz)?\s+var(?:dir)?|"
         r"yazi\s+sayisi\s+kac(?:tir)?)\s*[?.!]*\s*",
         text,
     ))
+
+
+def is_topic_count_question(question: str) -> bool:
+    text = normalize_count_question(question)
+    turkish = re.search(r"\b(?:kac(?:tir)?|sayisi)\b", text) and re.search(
+        r"\b(?:yazi|makale|gonderi|post)\w*\b", text
+    )
+    english = re.search(r"\bhow\s+many\b", text) and re.search(r"\b(?:posts?|articles?)\b", text)
+    return bool(turkish or english)
 
 
 def main() -> None:
@@ -186,6 +199,15 @@ def main() -> None:
                 "answer": f"{count} yayımlanmış yazı yüklendi.",
                 "posts": [],
             }
+        elif is_topic_count_question(question):
+            st.session_state.result = {
+                "answer": (
+                    "Belirli bir konuyla ilgili toplam yazı sayısını güvenilir biçimde hesaplayamıyorum. "
+                    "Bloga sor yalnızca seçilen en fazla üç yazıyı inceler. "
+                    "İlgili yazıları keşfetmek için Yazı bul seçeneğini kullanabilirsiniz."
+                ),
+                "posts": [],
+            }
         else:
             matches = find_posts(question, posts)
             if matches:
@@ -202,7 +224,11 @@ def main() -> None:
                     with st.spinner("Yanıt hazırlanıyor..."):
                         result["answer"] = service.chat([{
                             "role": "user",
-                            "content": build_prompt(question, result["context"]),
+                            "content": (
+                                build_prompt(question, result["context"])
+                                + "\n\nThese excerpts are a limited selection, not the entire blog. "
+                                "Do not infer a blog-wide topic count from them."
+                            ),
                         }])
                 except ValueError as exc:
                     result["error"] = str(exc)

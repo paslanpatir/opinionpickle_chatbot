@@ -47,11 +47,13 @@ class StreamlitAppTests(unittest.TestCase):
     @patch("local_blog_chat.load_published_posts")
     def test_total_count_needs_no_groq_request(self, load_posts, chat):
         load_posts.return_value = [self.post]
-        app = AppTest.from_file(self.app_path).run()
-        app.text_input[0].set_value("Kaç yazı var?")
-        self.click(app, "Sor")
-        self.assertFalse(app.exception)
-        self.assertTrue(any("1 yayımlanmış yazı yüklendi" in element.value for element in app.markdown))
+        for question in ("Kaç yazı var?", "Kaç tane yazı var?"):
+            with self.subTest(question=question):
+                app = AppTest.from_file(self.app_path).run()
+                app.text_input[0].set_value(question)
+                self.click(app, "Sor")
+                self.assertFalse(app.exception)
+                self.assertTrue(any("1 yayımlanmış yazı yüklendi" in element.value for element in app.markdown))
         chat.assert_not_called()
 
     @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
@@ -83,18 +85,26 @@ class StreamlitAppTests(unittest.TestCase):
 
     @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
     @patch("local_blog_chat.load_published_posts")
-    def test_turkish_topic_count_is_not_mistaken_for_total(self, load_posts, chat):
-        load_posts.return_value = [self.post]
-        chat.return_value = "Bir yanıt."
-        app = AppTest.from_file(self.app_path)
-        app.secrets["GROQ_API_KEY"] = "test-key"
-        app.run()
-        app.text_input[0].set_value("Deniz hakkında kaç yazı var?")
-        self.click(app, "Sor")
-        self.assertFalse(app.exception)
-        self.assertIn("Deniz mavidir.", app.text[0].value)
-        self.assertFalse(any("1 yayımlanmış yazı yüklendi." in element.value for element in app.markdown))
-        chat.assert_called_once()
+    def test_topic_count_does_not_claim_a_total_from_selected_posts(self, load_posts, chat):
+        load_posts.return_value = [
+            PublishedPost(f"Aşk {i}", f"https://opinionpickle.com/sanrilar/{i}/", "Aşk ve deniz.")
+            for i in range(4)
+        ]
+        questions = (
+            "kaç tane yazı aşk ile ilgili?",
+            "Deniz hakkında kaç yazı var?",
+            "Aşk konulu yazıların sayısı kaçtır?",
+            "How many posts are about love?",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                app = AppTest.from_file(self.app_path).run()
+                app.text_input[0].set_value(question)
+                self.click(app, "Sor")
+                self.assertFalse(app.exception)
+                self.assertTrue(any("güvenilir biçimde hesaplayamıyorum" in x.value for x in app.markdown))
+                self.assertFalse(app.get("link_button"))
+        chat.assert_not_called()
 
     @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
     @patch("local_blog_chat.load_published_posts")
