@@ -194,8 +194,12 @@ def is_total_count_question(query: str) -> bool:
     ))
 
 
-def format_excerpts(posts: list[PublishedPost]) -> str:
-    return "\n\n".join(f"Title: {post.title}\nText: {post.text[:4000]}" for post in posts)
+def format_excerpts(
+    posts: list[PublishedPost], title_label: str = "Title", text_label: str = "Text"
+) -> str:
+    return "\n\n".join(
+        f"{title_label}: {post.title}\n{text_label}: {post.text[:4000]}" for post in posts
+    )
 
 
 def build_prompt(query: str, context: str) -> str:

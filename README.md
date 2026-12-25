@@ -141,7 +141,8 @@ can still be inaccurate.
 The separate web app uses Groq and reads **only the published blog**; it cannot
 read your computer's `localhost:1313`. It uses the same basic keyword matching
 as the terminal prototype. Visitors can preview the selected excerpts before
-choosing whether to send their question and excerpts to Groq.
+choosing whether to send their question and excerpts to Groq. Its interface is
+in Turkish; "Kaç yazı var?" returns the loaded total without an API request.
 
 To try it locally with Python 3.10 or later:
 

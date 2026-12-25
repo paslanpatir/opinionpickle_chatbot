@@ -28,11 +28,11 @@ class StreamlitAppTests(unittest.TestCase):
         load_posts.return_value = [self.post]
         app = AppTest.from_file(self.app_path).run()
         app.text_input[0].set_value("deniz")
-        self.click(app, "Find posts")
+        self.click(app, "Yazıları bul")
         self.assertFalse(app.exception)
         self.assertIn("Deniz mavidir.", app.text[0].value)
         chat.assert_not_called()
-        self.click(app, "Cancel")
+        self.click(app, "İptal")
         self.assertFalse(app.exception)
         self.assertFalse(app.text)
         chat.assert_not_called()
@@ -46,11 +46,11 @@ class StreamlitAppTests(unittest.TestCase):
         app.secrets["GROQ_API_KEY"] = "test-key"
         app.run()
         app.text_input[0].set_value("deniz")
-        self.click(app, "Find posts")
-        self.click(app, "Send question and excerpts to Groq")
+        self.click(app, "Yazıları bul")
+        self.click(app, "Soruyu ve alıntıları Groq'a gönder")
         self.assertFalse(app.exception)
         chat.assert_called_once()
-        self.assertIn("Title: Deniz\nText: Deniz mavidir.", chat.call_args.args[0][0]["content"])
+        self.assertIn("Başlık: Deniz\nMetin: Deniz mavidir.", chat.call_args.args[0][0]["content"])
         self.assertTrue(any("Deniz mavidir." in element.value for element in app.markdown))
         app.run()
         chat.assert_called_once()
@@ -60,10 +60,10 @@ class StreamlitAppTests(unittest.TestCase):
     def test_total_count_needs_no_groq_request(self, load_posts, chat):
         load_posts.return_value = [self.post]
         app = AppTest.from_file(self.app_path).run()
-        app.text_input[0].set_value("how many posts do we have")
-        self.click(app, "Find posts")
+        app.text_input[0].set_value("Kaç yazı var?")
+        self.click(app, "Yazıları bul")
         self.assertFalse(app.exception)
-        self.assertTrue(any("1 published post loaded" in element.value for element in app.markdown))
+        self.assertTrue(any("1 yayımlanmış yazı yüklendi" in element.value for element in app.markdown))
         chat.assert_not_called()
 
     @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
@@ -72,10 +72,10 @@ class StreamlitAppTests(unittest.TestCase):
         load_posts.return_value = [self.post]
         app = AppTest.from_file(self.app_path).run()
         app.text_input[0].set_value("deniz")
-        self.click(app, "Find posts")
-        self.click(app, "Send question and excerpts to Groq")
+        self.click(app, "Yazıları bul")
+        self.click(app, "Soruyu ve alıntıları Groq'a gönder")
         self.assertFalse(app.exception)
-        self.assertTrue(any("not configured" in element.value for element in app.error))
+        self.assertTrue(any("yapılandırılmamış" in element.value for element in app.error))
         chat.assert_not_called()
 
     @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
@@ -87,12 +87,25 @@ class StreamlitAppTests(unittest.TestCase):
         app.secrets["GROQ_API_KEY"] = "test-key"
         app.run()
         app.text_input[0].set_value("deniz")
-        self.click(app, "Find posts")
-        self.click(app, "Send question and excerpts to Groq")
+        self.click(app, "Yazıları bul")
+        self.click(app, "Soruyu ve alıntıları Groq'a gönder")
         self.assertFalse(app.exception)
-        self.assertTrue(any("quota or rate limit" in element.value for element in app.error))
+        self.assertTrue(any("başarısız oldu" in element.value for element in app.error))
+        self.assertTrue(any("quota or rate limit" in element.value for element in app.caption))
         self.assertIn("Deniz mavidir.", app.text[0].value)
         chat.assert_called_once()
+
+    @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
+    @patch("local_blog_chat.load_published_posts")
+    def test_turkish_topic_count_is_not_mistaken_for_total(self, load_posts, chat):
+        load_posts.return_value = [self.post]
+        app = AppTest.from_file(self.app_path).run()
+        app.text_input[0].set_value("Deniz hakkında kaç yazı var?")
+        self.click(app, "Yazıları bul")
+        self.assertFalse(app.exception)
+        self.assertTrue(any("Göndermeden önce" in element.value for element in app.subheader))
+        self.assertFalse(any("1 yayımlanmış yazı yüklendi." in element.value for element in app.markdown))
+        chat.assert_not_called()
 
 
 if __name__ == "__main__":
