@@ -43,6 +43,22 @@ class GroqService(LLMServicePort):
         except HTTPError as exc:
             if exc.code == 429:
                 raise RuntimeError("Groq quota or rate limit reached. No paid fallback was attempted.") from exc
+            if exc.code == 403:
+                error_code = None
+                if exc.fp is not None:
+                    try:
+                        error_data = json.loads(exc.read(8192))
+                        if isinstance(error_data, dict) and isinstance(error_data.get("error"), dict):
+                            error_code = error_data["error"].get("code")
+                    except (OSError, ValueError, UnicodeDecodeError):
+                        pass
+                if error_code == "model_permission_blocked_org":
+                    raise RuntimeError("Groq HTTP 403: check organization model permissions.") from exc
+                if error_code == "model_permission_blocked_project":
+                    raise RuntimeError("Groq HTTP 403: check project model permissions.") from exc
+                raise RuntimeError(
+                    "Groq HTTP 403: request forbidden. Check Groq logs and model permissions."
+                ) from exc
             raise RuntimeError(f"Groq request failed with HTTP {exc.code}.") from exc
         except URLError as exc:
             raise RuntimeError("Could not connect to Groq.") from exc

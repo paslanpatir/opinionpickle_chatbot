@@ -74,6 +74,12 @@ environment variable, clear it from the PowerShell session with:
 Remove-Item Env:\GROQ_API_KEY
 ```
 
+For an HTTP 403 error, check the selected model's
+[organization](https://console.groq.com/settings/limits) and
+[project](https://console.groq.com/settings/project/limits) permissions and
+your Groq logs. A free-plan listing does not guarantee that the model is
+enabled for your project.
+
 ### Gemini
 
 **Gemini is disabled by default.** Do not enable it unless you have checked

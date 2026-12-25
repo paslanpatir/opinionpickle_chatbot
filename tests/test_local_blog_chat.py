@@ -244,6 +244,25 @@ class GroqServiceTests(unittest.TestCase):
         self.assertEqual(urlopen.call_count, 1)
 
     @patch("infrastructure.adapters.llm.groq_service.urlopen")
+    def test_model_permission_error_identifies_project_block(self, urlopen):
+        body = b'{"error":{"code":"model_permission_blocked_project"}}'
+        urlopen.side_effect = HTTPError("https://example.test", 403, "forbidden", {}, BytesIO(body))
+        service = GroqService("test-key", "openai/gpt-oss-20b")
+        with self.assertRaisesRegex(RuntimeError, "project.*model permissions"):
+            service.chat([{"role": "user", "content": "test"}])
+        self.assertEqual(urlopen.call_count, 1)
+
+    @patch("infrastructure.adapters.llm.groq_service.urlopen")
+    def test_unknown_forbidden_error_does_not_expose_response(self, urlopen):
+        body = b'{"error":{"message":"private response detail","code":"unknown"}}'
+        urlopen.side_effect = HTTPError("https://example.test", 403, "forbidden", {}, BytesIO(body))
+        service = GroqService("test-key", "openai/gpt-oss-20b")
+        with self.assertRaises(RuntimeError) as error:
+            service.chat([{"role": "user", "content": "test"}])
+        self.assertIn("HTTP 403", str(error.exception))
+        self.assertNotIn("private response detail", str(error.exception))
+
+    @patch("infrastructure.adapters.llm.groq_service.urlopen")
     def test_invalid_response_is_reported(self, urlopen):
         urlopen.return_value.__enter__.return_value = BytesIO(b'{"choices": []}')
         service = GroqService("test-key", "openai/gpt-oss-20b")
