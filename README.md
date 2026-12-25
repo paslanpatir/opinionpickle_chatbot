@@ -136,6 +136,44 @@ selects post URLs in the configured sections. The live-site mode does not read
 local unpublished changes. Review the answers and linked sources: AI responses
 can still be inaccurate.
 
+## Optional Streamlit web app
+
+The separate web app uses Groq and reads **only the published blog**; it cannot
+read your computer's `localhost:1313`. It uses the same basic keyword matching
+as the terminal prototype. Visitors can preview the selected excerpts before
+choosing whether to send their question and excerpts to Groq.
+
+To try it locally with Python 3.10 or later:
+
+1. Install the optional dependency:
+   ```powershell
+   python -m pip install -r web_app\requirements.txt
+   ```
+   Use the same Python environment selected in VS Code if you want editor
+   diagnostics and the terminal to use the same dependencies.
+2. Create `.streamlit\secrets.toml` in the project root and add your key
+   privately, replacing the placeholder:
+   ```toml
+   GROQ_API_KEY = "YOUR_GROQ_API_KEY"
+   GROQ_MODEL = "openai/gpt-oss-20b"
+   ```
+   The model line is optional. Secret files are ignored by Git; do not commit
+   them or share the key in chat.
+3. Run:
+   ```powershell
+   python -m streamlit run web_app\app.py
+   ```
+
+For Streamlit Community Cloud, select `app.py` inside the `web_app` folder as
+the entrypoint and add the same settings in the app's
+[Secrets settings](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/secrets-management).
+The app's own requirements file keeps Streamlit optional for the terminal app.
+
+**Public usage:** Visitors use your Groq account and can exhaust its quota.
+The web app has no built-in rate or spending limit. Check your Groq plan and
+billing before making it public; the app cannot guarantee free usage.
+Questions and excerpts approved by visitors are sent to Groq.
+
 ## Setup
 
 ### Using Poetry (Recommended)

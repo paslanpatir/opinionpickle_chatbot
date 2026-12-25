@@ -20,6 +20,8 @@ ENV/
 .env
 .env.local
 config/llm_credentials.txt
+.streamlit/secrets.toml
+web_app/.streamlit/secrets.toml
 
 # Data and cache
 data/raw/
