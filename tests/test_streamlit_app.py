@@ -14,6 +14,7 @@ if importlib.util.find_spec("streamlit") is not None:
 class StreamlitAppTests(unittest.TestCase):
     def setUp(self):
         st.cache_data.clear()
+        st.cache_resource.clear()
         self.post = PublishedPost(
             "Deniz", "https://opinionpickle.com/sanrilar/deniz/", "Deniz mavidir."
         )
@@ -108,6 +109,50 @@ class StreamlitAppTests(unittest.TestCase):
         self.assertTrue(any("Eşleşen yazı bulunamadı" in element.value for element in app.warning))
         self.assertTrue(any("yazımını kontrol edin" in element.value for element in app.warning))
         chat.assert_not_called()
+
+    @unittest.skipUnless(importlib.util.find_spec("sentence_transformers"), "Semantic search is optional")
+    @patch("web_app.semantic_search.search_posts")
+    @patch("web_app.semantic_search.build_index")
+    @patch("sentence_transformers.SentenceTransformer")
+    @patch("local_blog_chat.load_published_posts")
+    def test_semantic_search_shows_results_without_groq(self, load_posts, model, build_index, search):
+        load_posts.return_value = [self.post]
+        build_index.return_value = "test-index"
+        search.return_value = [self.post]
+        app = AppTest.from_file(self.app_path).run()
+        app.radio[0].set_value("Yazı bul").run()
+        app.text_input[0].set_value("sea")
+        self.click(app, "Ara")
+        self.assertFalse(app.exception)
+        search.assert_called_once()
+        self.assertTrue(any("Önerilen yazılar" in x.value for x in app.subheader))
+        self.assertEqual(app.get("link_button")[0].proto.url, self.post.url)
+
+    @unittest.skipUnless(importlib.util.find_spec("sentence_transformers"), "Semantic search is optional")
+    @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
+    @patch("web_app.semantic_search.similar_posts")
+    @patch("web_app.semantic_search.build_index")
+    @patch("sentence_transformers.SentenceTransformer")
+    @patch("local_blog_chat.load_published_posts")
+    def test_similar_recommendations_and_optional_explanation(self, load_posts, model, build_index, similar, chat):
+        other = PublishedPost("Göl", "https://opinionpickle.com/sanrilar/gol/", "Göl mavidir.")
+        load_posts.return_value = [self.post, other]
+        build_index.return_value = "test-index"
+        similar.return_value = [other]
+        chat.return_value = "İkisi de sudan bahsediyor."
+        app = AppTest.from_file(self.app_path)
+        app.secrets["GROQ_API_KEY"] = "test-key"
+        app.run()
+        app.radio[0].set_value("Benzer yazılar").run()
+        self.click(app, "Benzer yazıları bul")
+        self.assertFalse(app.exception)
+        self.assertEqual(app.get("link_button")[0].proto.url, other.url)
+        chat.assert_not_called()
+        self.click(app, "Benzerlikleri açıkla")
+        self.assertFalse(app.exception)
+        chat.assert_called_once()
+        self.assertIn("Göl mavidir.", chat.call_args.args[0][0]["content"])
+        self.assertTrue(any("sudan bahsediyor" in x.value for x in app.markdown))
 
 
 if __name__ == "__main__":

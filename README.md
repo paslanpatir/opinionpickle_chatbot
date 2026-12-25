@@ -138,13 +138,24 @@ can still be inaccurate.
 
 ## Optional Streamlit web app
 
-The separate web app uses Groq and reads **only the published blog**; it cannot
-read your computer's `localhost:1313`. It uses the same basic keyword matching
-as the terminal prototype. Submitting a matching question sends it and the
-selected excerpts to Groq; the excerpts remain visible in the app. Its interface is
-in Turkish; "Kaç yazı var?" returns the loaded total without an API request.
-When no posts match, the app reminds visitors to check the spelling of title
-words. This is a general hint, not automatic typo detection or correction.
+The separate web app reads **only the published blog**; it cannot read your
+computer's `localhost:1313`. Its interface offers three options:
+
+- **Bloga sor** uses basic keyword matching, like the terminal prototype.
+  Submitting a matching question sends it and selected excerpts to Groq. "Kaç
+  yazı var?" returns the loaded total without an API request. When nothing
+  matches, the spelling reminder is a general hint, not automatic correction.
+- **Yazı bul** uses a multilingual model to suggest posts by meaning.
+- **Benzer yazılar** recommends posts by title and content similarity. An
+  optional Groq explanation sends the first 1,000 characters of the selected
+  post and each recommendation to Groq.
+
+Semantic results are approximate, not verified claims about themes or tone.
+The free embedding model runs inside the app; it downloads on first use and
+builds an index of all published post passages, so initial use can take time
+and memory. Streamlit Community Cloud's available resources may limit it. The
+model and index are cached, and the index refreshes with the published posts.
+Search and recommendations themselves do not send content to Groq.
 
 To try it locally with Python 3.10 or later:
 
@@ -170,7 +181,10 @@ To try it locally with Python 3.10 or later:
 For Streamlit Community Cloud, select `app.py` inside the `web_app` folder as
 the entrypoint and add the same settings in the app's
 [Secrets settings](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/secrets-management).
-The app's own requirements file keeps Streamlit optional for the terminal app.
+When creating a deployment, Python 3.12 is a suitable choice for the CPU
+PyTorch dependency. Cloud installation and resource availability have not
+been verified. The app's own requirements file keeps Streamlit optional for
+the terminal app.
 
 **Public usage:** Visitors use your Groq account and can exhaust its quota.
 The web app has no built-in rate or spending limit. Check your Groq plan and
