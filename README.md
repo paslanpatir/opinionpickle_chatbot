@@ -13,7 +13,7 @@ An LLM-powered chatbot that answers questions about blog posts from [opinionpick
 - **Pydantic Validation**: Type-safe data models with automatic validation
 - **Poetry Management**: Modern dependency management with Poetry
 
-## Local Gemini prototype
+## Local chatbot prototype
 
 The separate `local_blog_chat.py` prototype answers questions about published
 posts and prints links to its matches. It runs only in your terminal; it does
@@ -21,6 +21,47 @@ not add a chatbot to the public website or start a web server. It reads the
 live site's sitemap and published post pages each time it starts, rather than
 using the old scraped database. Its keyword matching is basic, so rephrase a
 question if it finds no match.
+
+### Groq
+
+Groq is disabled by default. Before enabling it, check your organization's
+[plan and billing](https://console.groq.com/settings/billing/plans) and
+[model limits](https://console.groq.com/settings/limits). The script cannot
+verify that usage is free or prevent charges on a paid plan. Questions and
+selected published post excerpts are sent to Groq; do not enter sensitive
+information.
+
+With Python 3.10 or later, copy the example credentials file:
+
+```powershell
+Copy-Item config\llm_credentials.example.txt config\llm_credentials.txt
+```
+
+Open `config\llm_credentials.txt` locally and replace `YOUR_GROQ_API_KEY` with
+your key. Keep the first line as `groq`; the third line selects the model. The
+file is ignored by Git, but is stored as plaintext on your computer. Do not
+paste the key into chat or commit the file. Then run:
+
+```powershell
+python local_blog_chat.py --enable-groq --confirm-free-tier
+```
+
+The default model is `openai/gpt-oss-20b`; use `--model MODEL_ID` to select
+another model after checking its eligibility. Alternatively, set `GROQ_API_KEY`
+and optionally `GROQ_MODEL` as environment variables; an environment API key
+takes precedence over the credentials file. `--model` overrides either model.
+Both flags are required: they
+enable API calls and confirm that you checked billing, but do not enforce it.
+The default limit is five requests per process; `--max-requests 3` changes it.
+The limit resets on restart and does not track other usage. Rate-limit errors
+are shown without a paid fallback. Type `quit` to exit. If you used an
+environment variable, clear it from the PowerShell session with:
+
+```powershell
+Remove-Item Env:\GROQ_API_KEY
+```
+
+### Gemini
 
 **Gemini is disabled by default.** Do not enable it unless you have checked
 that your Google project has no paid billing enabled and that your chosen model

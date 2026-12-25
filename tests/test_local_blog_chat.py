@@ -7,6 +7,7 @@ from urllib.error import HTTPError
 
 import local_blog_chat
 from infrastructure.adapters.llm.gemini_service import GeminiService
+from infrastructure.adapters.llm.groq_service import GroqService
 
 
 class LocalBlogChatTests(unittest.TestCase):
@@ -84,6 +85,72 @@ class LocalBlogChatTests(unittest.TestCase):
         self.assertIn("request limit", output.getvalue())
         self.assertEqual(service.return_value.chat.call_count, 1)
 
+    @patch("local_blog_chat.GroqService")
+    @patch("local_blog_chat.load_published_posts")
+    def test_groq_requires_confirmation_before_network(self, load_posts, service):
+        with contextlib.redirect_stdout(StringIO()):
+            result = local_blog_chat.main(["--enable-groq"])
+        self.assertEqual(result, 2)
+        service.assert_not_called()
+        load_posts.assert_not_called()
+
+    @patch("local_blog_chat.load_published_posts")
+    def test_groq_requires_key_before_loading_posts(self, load_posts):
+        with (
+            patch.dict("os.environ", {}, clear=True),
+            patch("pathlib.Path.read_text", side_effect=FileNotFoundError),
+            contextlib.redirect_stderr(StringIO()),
+        ):
+            result = local_blog_chat.main(["--enable-groq", "--confirm-free-tier"])
+        self.assertEqual(result, 1)
+        load_posts.assert_not_called()
+
+    @patch("pathlib.Path.read_text", return_value="# credentials\ngroq\nfile-key\nfile-model\n")
+    def test_groq_credentials_file_and_model_override(self, read_text):
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(local_blog_chat.groq_credentials(None), ("file-key", "file-model"))
+            self.assertEqual(local_blog_chat.groq_credentials("chosen-model"), ("file-key", "chosen-model"))
+
+    @patch("pathlib.Path.read_text")
+    def test_groq_environment_takes_precedence_over_file(self, read_text):
+        with patch.dict("os.environ", {"GROQ_API_KEY": "env-key", "GROQ_MODEL": "env-model"}, clear=True):
+            self.assertEqual(local_blog_chat.groq_credentials(None), ("env-key", "env-model"))
+            self.assertEqual(local_blog_chat.groq_credentials("chosen-model"), ("env-key", "chosen-model"))
+        read_text.assert_not_called()
+
+    @patch("pathlib.Path.read_text", return_value="other-provider\nfile-key\n")
+    @patch("local_blog_chat.load_published_posts")
+    def test_invalid_groq_credentials_file_stops_before_network(self, load_posts, read_text):
+        with patch.dict("os.environ", {}, clear=True), contextlib.redirect_stderr(StringIO()) as output:
+            result = local_blog_chat.main(["--enable-groq", "--confirm-free-tier"])
+        self.assertEqual(result, 1)
+        self.assertIn("must contain groq", output.getvalue())
+        load_posts.assert_not_called()
+
+    @patch("local_blog_chat.GroqService")
+    @patch("local_blog_chat.load_published_posts")
+    def test_groq_chat_uses_default_model_and_caps_requests(self, load_posts, service):
+        post = local_blog_chat.PublishedPost(
+            "Deniz", "https://opinionpickle.com/sanrilar/deniz/", "Deniz mavidir."
+        )
+        load_posts.return_value = [post]
+        service.return_value.chat.return_value = "Deniz mavidir."
+        output = StringIO()
+        with (
+            patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}, clear=True),
+            patch("builtins.input", side_effect=["deniz", "deniz"]),
+            contextlib.redirect_stdout(output),
+        ):
+            result = local_blog_chat.main([
+                "--enable-groq", "--confirm-free-tier", "--max-requests", "1",
+            ])
+        self.assertEqual(result, 0)
+        service.assert_called_once_with("test-key", "openai/gpt-oss-20b")
+        self.assertEqual(service.return_value.chat.call_count, 1)
+        self.assertIn(post.url, output.getvalue())
+        self.assertIn("sent to Groq", output.getvalue())
+        self.assertIn("request limit", output.getvalue())
+
 
 class GeminiServiceTests(unittest.TestCase):
     @patch("infrastructure.adapters.llm.gemini_service.urlopen")
@@ -103,6 +170,37 @@ class GeminiServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "quota or rate limit"):
             service.chat([{"role": "user", "content": "test"}])
         self.assertEqual(urlopen.call_count, 1)
+
+
+class GroqServiceTests(unittest.TestCase):
+    @patch("infrastructure.adapters.llm.groq_service.urlopen")
+    def test_response_and_request_format(self, urlopen):
+        body = {"choices": [{"message": {"content": "Merhaba"}}]}
+        urlopen.return_value.__enter__.return_value = BytesIO(json.dumps(body).encode())
+        service = GroqService("test-key", "openai/gpt-oss-20b")
+        self.assertEqual(service.chat([{"role": "user", "content": "Merhaba"}]), "Merhaba")
+        request = urlopen.call_args.args[0]
+        payload = json.loads(request.data)
+        self.assertEqual(request.full_url, "https://api.groq.com/openai/v1/chat/completions")
+        self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
+        self.assertEqual(payload["model"], "openai/gpt-oss-20b")
+        self.assertEqual(payload["messages"], [{"role": "user", "content": "Merhaba"}])
+        self.assertEqual(payload["max_completion_tokens"], 1024)
+
+    @patch("infrastructure.adapters.llm.groq_service.urlopen")
+    def test_quota_failure_does_not_retry(self, urlopen):
+        urlopen.side_effect = HTTPError("https://example.test", 429, "quota", {}, None)
+        service = GroqService("test-key", "openai/gpt-oss-20b")
+        with self.assertRaisesRegex(RuntimeError, "quota or rate limit"):
+            service.chat([{"role": "user", "content": "test"}])
+        self.assertEqual(urlopen.call_count, 1)
+
+    @patch("infrastructure.adapters.llm.groq_service.urlopen")
+    def test_invalid_response_is_reported(self, urlopen):
+        urlopen.return_value.__enter__.return_value = BytesIO(b'{"choices": []}')
+        service = GroqService("test-key", "openai/gpt-oss-20b")
+        with self.assertRaisesRegex(RuntimeError, "invalid response"):
+            service.chat([{"role": "user", "content": "test"}])
 
 
 if __name__ == "__main__":

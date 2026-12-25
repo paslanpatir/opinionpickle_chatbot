@@ -6,6 +6,7 @@ import argparse
 from dataclasses import dataclass
 from html.parser import HTMLParser
 import os
+from pathlib import Path
 import re
 import sys
 import unicodedata
@@ -15,6 +16,7 @@ from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
 
 from infrastructure.adapters.llm.gemini_service import GeminiService
+from infrastructure.adapters.llm.groq_service import GroqService
 
 SITE = "https://opinionpickle.com"
 SECTIONS = {
@@ -25,6 +27,8 @@ SECTIONS = {
     "sanrilar",
 }
 MAX_PAGE_BYTES = 2_000_000
+GROQ_CREDENTIALS_FILE = Path(__file__).resolve().parent / "config" / "llm_credentials.txt"
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
 VOID_TAGS = {
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link",
     "meta", "param", "source", "track", "wbr",
@@ -163,38 +167,65 @@ def find_posts(query: str, posts: list[PublishedPost], limit: int = 3) -> list[P
     return [post for _, post in ranked[:limit]]
 
 
+def groq_credentials(model: str | None) -> tuple[str, str]:
+    api_key = os.environ.get("GROQ_API_KEY", "").strip()
+    if api_key:
+        return api_key, model or os.environ.get("GROQ_MODEL") or DEFAULT_GROQ_MODEL
+
+    try:
+        lines = [
+            line.strip()
+            for line in GROQ_CREDENTIALS_FILE.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+    except FileNotFoundError as exc:
+        raise ValueError("Set GROQ_API_KEY or create config/llm_credentials.txt.") from exc
+    except (OSError, UnicodeError) as exc:
+        raise ValueError("Could not read config/llm_credentials.txt.") from exc
+    if len(lines) not in (2, 3) or lines[0].lower() != "groq":
+        raise ValueError("config/llm_credentials.txt must contain groq, the API key, and optionally a model.")
+    return lines[1], model or (lines[2] if len(lines) == 3 else DEFAULT_GROQ_MODEL)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Chat locally about published Opinion Pickle posts.")
-    parser.add_argument("--enable-gemini", action="store_true", help="explicitly enable Gemini API calls")
+    providers = parser.add_mutually_exclusive_group()
+    providers.add_argument("--enable-gemini", action="store_true", help="explicitly enable Gemini API calls")
+    providers.add_argument("--enable-groq", action="store_true", help="explicitly enable Groq API calls")
     parser.add_argument(
         "--confirm-free-tier",
         action="store_true",
         help="confirm you have checked the project's billing and model eligibility",
     )
-    parser.add_argument("--model", help="Gemini model ID eligible for your account's free tier")
+    parser.add_argument("--model", help="model ID eligible for your account's free tier")
     parser.add_argument(
         "--max-requests", type=int, default=5,
-        help="maximum Gemini requests for this session (default: 5)",
+        help="maximum API requests for this session (default: 5)",
     )
     args = parser.parse_args(argv)
-    if not args.enable_gemini or not args.confirm_free_tier:
-        print("Gemini is disabled. See the local chatbot instructions before enabling it.")
+    if not (args.enable_gemini or args.enable_groq) or not args.confirm_free_tier:
+        print("API calls are disabled. See the local chatbot instructions before enabling them.")
         return 2
-    if not args.model:
+    if args.enable_gemini and not args.model:
         print("Specify --model after checking that it is free for your Gemini project.", file=sys.stderr)
         return 2
     if args.max_requests < 1:
         print("--max-requests must be at least 1.", file=sys.stderr)
         return 2
+    provider = "Groq" if args.enable_groq else "Gemini"
     try:
-        service = GeminiService(os.environ.get("GEMINI_API_KEY", ""), args.model)
+        if args.enable_groq:
+            api_key, model = groq_credentials(args.model)
+            service = GroqService(api_key, model)
+        else:
+            service = GeminiService(os.environ.get("GEMINI_API_KEY", ""), args.model or "")
         print("Loading published posts from the live site...")
         posts = load_published_posts()
     except (ValueError, RuntimeError) as exc:
         print(f"Cannot start chatbot: {exc}", file=sys.stderr)
         return 1
     print(f"Loaded {len(posts)} published posts. Type 'quit' to exit.")
-    print("Questions and selected post excerpts will be sent to Google.")
+    print(f"Questions and selected post excerpts will be sent to {'Groq' if args.enable_groq else 'Google'}.")
     requests_sent = 0
     while True:
         try:
@@ -221,13 +252,13 @@ def main(argv: list[str] | None = None) -> int:
             f"Excerpts:\n{context}\n\nQuestion: {query}"
         )
         if requests_sent >= args.max_requests:
-            print("This session's Gemini request limit has been reached.")
+            print(f"This session's {provider} request limit has been reached.")
             return 0
         requests_sent += 1
         try:
             answer = service.chat([{"role": "user", "content": prompt}])
         except RuntimeError as exc:
-            print(f"Gemini error: {exc}", file=sys.stderr)
+            print(f"{provider} error: {exc}", file=sys.stderr)
             continue
         print(f"\nBot: {answer}\n\nRelated published posts:")
         for post in matches:
