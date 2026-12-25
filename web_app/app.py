@@ -52,7 +52,10 @@ def main() -> None:
         st.caption(f"Teknik ayrıntı: {exc}")
         return
 
-    st.caption(f"{len(posts)} yayımlanmış yazı yüklendi. En fazla üç yazı gösterilir.")
+    st.caption(
+        f"{len(posts)} yayımlanmış yazı yüklendi. En fazla üç yazı gösterilir. "
+        "Yazı adı ararken başlıktaki kelimeleri doğru yazın; benzer kelimeler eşleşmeyebilir."
+    )
     with st.form("question_form"):
         question = st.text_input("Sorunuz", max_chars=1000)
         submitted = st.form_submit_button("Sor")
@@ -101,7 +104,10 @@ def main() -> None:
                             result["error"] = "Groq isteği başarısız oldu. Lütfen daha sonra tekrar deneyin."
                             result["detail"] = str(exc)
             else:
-                st.warning("Eşleşen yazı bulunamadı. Farklı anahtar kelimeler deneyin.")
+                st.warning(
+                    "Eşleşen yazı bulunamadı. Yazı adı arıyorsanız başlıktaki kelimelerin "
+                    "yazımını kontrol edin veya farklı anahtar kelimeler deneyin."
+                )
 
     result = st.session_state.get("result")
     if result:

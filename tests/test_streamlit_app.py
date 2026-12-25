@@ -98,12 +98,15 @@ class StreamlitAppTests(unittest.TestCase):
     @patch("infrastructure.adapters.llm.groq_service.GroqService.chat")
     @patch("local_blog_chat.load_published_posts")
     def test_no_match_does_not_send_request(self, load_posts, chat):
-        load_posts.return_value = [self.post]
+        load_posts.return_value = [
+            PublishedPost("Yüzleşme", "https://opinionpickle.com/sanrilar/yuzlesme/", "Bir hikaye.")
+        ]
         app = AppTest.from_file(self.app_path).run()
-        app.text_input[0].set_value("dağ")
+        app.text_input[0].set_value("yüzleşmek")
         self.click(app, "Sor")
         self.assertFalse(app.exception)
         self.assertTrue(any("Eşleşen yazı bulunamadı" in element.value for element in app.warning))
+        self.assertTrue(any("yazımını kontrol edin" in element.value for element in app.warning))
         chat.assert_not_called()
 
 

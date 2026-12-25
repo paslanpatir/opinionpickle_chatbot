@@ -143,6 +143,8 @@ read your computer's `localhost:1313`. It uses the same basic keyword matching
 as the terminal prototype. Submitting a matching question sends it and the
 selected excerpts to Groq; the excerpts remain visible in the app. Its interface is
 in Turkish; "Kaç yazı var?" returns the loaded total without an API request.
+When no posts match, the app reminds visitors to check the spelling of title
+words. This is a general hint, not automatic typo detection or correction.
 
 To try it locally with Python 3.10 or later:
 
